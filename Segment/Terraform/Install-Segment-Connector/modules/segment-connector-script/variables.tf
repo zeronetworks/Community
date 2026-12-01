@@ -103,6 +103,22 @@ variable "installer_url" {
   }
 }
 
+variable "installer_url_token_header" {
+  description = <<-EOT
+    Name of an HTTP header that carries the install token when the host downloads the zip from
+    installer_url. For example "Authorization" sends the token as the value of that header.
+    Leave empty to send no token. Needs installer_url. The token is sent only to the host in
+    installer_url, and redirects are not followed, so the token is never sent to another host.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9-]*$", var.installer_url_token_header))
+    error_message = "installer_url_token_header must be empty or an HTTP header name made of letters, digits and hyphens (no spaces or quotes)."
+  }
+}
+
 variable "staging_dir" {
   description = "Folder on the host where the installer zip is unpacked and the installer runs from."
   type        = string

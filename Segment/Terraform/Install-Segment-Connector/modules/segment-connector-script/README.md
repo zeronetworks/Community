@@ -69,6 +69,24 @@ Rules the module checks:
 `install_script`, `user_data` and `script_sha256` are always marked sensitive (Terraform
 does not allow this flag to depend on an input). The uninstall script never contains the token.
 
+## Sending a token when downloading the installer
+
+Some installer links need a token. Set `installer_url_token_header` to the name of the
+HTTP header that carries it, and the host sends the install token as that header's value
+when it downloads the zip from `installer_url`. For example, `"Authorization"` sends
+`Authorization: <install token>`.
+
+- Needs `installer_url`. Without it, the plan fails.
+- `installer_url` must be `https://`. Plain `http://` is rejected.
+- The token is sent to the host in `installer_url` only. Redirects are not followed when
+  the header is set, so the header cannot be forwarded to another host. If the server
+  redirects, the download fails. Check the URL and that the server accepts the token in
+  that header.
+- The name may contain only letters, digits and hyphens (no spaces or quotes).
+- The token is never put in a command line on the host, and it is never logged. The
+  header name is logged only in the failure message.
+- Cloud modules use the same name (`installer_url_token_header`).
+
 ## Settings
 
 Every setting has a description in `variables.tf`. The most used ones:

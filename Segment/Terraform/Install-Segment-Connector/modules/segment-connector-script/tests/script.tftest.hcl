@@ -586,5 +586,101 @@ run "rejects_embedded_without_token" {
 }
 
 # ---------------------------------------------------------------------------
+# Installer download token header
+# ---------------------------------------------------------------------------
+
+run "url_token_header_rendered" {
+  command = plan
+
+  variables {
+    installer_url              = "https://example.com/z.zip"
+    installer_url_token_header = "Authorization"
+  }
+
+  assert {
+    condition     = strcontains(output.install_script, "URL_TOKEN_HEADER='Authorization'")
+    error_message = "installer_url_token_header should be rendered as URL_TOKEN_HEADER='Authorization'."
+  }
+}
+
+run "url_token_header_empty_by_default" {
+  command = plan
+
+  assert {
+    condition     = strcontains(output.install_script, "URL_TOKEN_HEADER=''")
+    error_message = "URL_TOKEN_HEADER should be empty when installer_url_token_header is not set."
+  }
+}
+
+run "rejects_url_token_header_without_installer_url" {
+  command = plan
+
+  variables {
+    installer_url_token_header = "Authorization"
+  }
+
+  expect_failures = [output.install_script]
+}
+
+run "rejects_url_token_header_with_space" {
+  command = plan
+
+  variables {
+    installer_url              = "https://example.com/z.zip"
+    installer_url_token_header = "Bad Header"
+  }
+
+  expect_failures = [var.installer_url_token_header]
+}
+
+run "rejects_url_token_header_with_quote" {
+  command = plan
+
+  variables {
+    installer_url              = "https://example.com/z.zip"
+    installer_url_token_header = "X'Y"
+  }
+
+  expect_failures = [var.installer_url_token_header]
+}
+
+run "url_token_header_embedded_token_only_base64" {
+  command = plan
+
+  variables {
+    token                      = "SECRET-TOKEN-XYZ"
+    token_source               = "embedded"
+    installer_url              = "https://example.com/z.zip"
+    installer_url_token_header = "Authorization"
+  }
+
+  assert {
+    condition     = strcontains(output.install_script, base64encode("SECRET-TOKEN-XYZ"))
+    error_message = "With the token header set and token_source embedded, the base64 token should be in the script."
+  }
+
+  assert {
+    condition     = !strcontains(output.install_script, "SECRET-TOKEN-XYZ")
+    error_message = "With the token header set, the plain token must not appear in the script."
+  }
+}
+
+run "url_token_header_file_source_no_token_text" {
+  command = plan
+
+  variables {
+    token                      = "SECRET-TOKEN-XYZ"
+    token_source               = "file"
+    installer_url              = "https://example.com/z.zip"
+    installer_url_token_header = "Authorization"
+  }
+
+  assert {
+    condition     = !strcontains(output.install_script, "SECRET-TOKEN-XYZ") && !strcontains(output.install_script, base64encode("SECRET-TOKEN-XYZ"))
+    error_message = "With token_source file, the token must not appear in the script, even with the token header set."
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Other settings
 # ---------------------------------------------------------------------------

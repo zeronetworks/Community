@@ -55,6 +55,7 @@ locals {
     staging_dir        = var.staging_dir
     identity_file      = var.identity_file
     installer_url      = var.installer_url
+    url_token_header   = var.installer_url_token_header
     installer_zip_path = var.installer_zip_path
     token_source       = var.token_source
     token_file_path    = var.token_file_path

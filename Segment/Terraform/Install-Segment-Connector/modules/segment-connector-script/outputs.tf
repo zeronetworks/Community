@@ -39,6 +39,12 @@ output "install_script" {
     condition     = var.token_source != "embedded" || trimspace(var.token) != ""
     error_message = "token_source \"embedded\" needs a non-empty token."
   }
+
+  # The token header is only sent when the installer is downloaded from installer_url.
+  precondition {
+    condition     = var.installer_url_token_header == "" || var.installer_url != ""
+    error_message = "installer_url_token_header needs installer_url. The token header is only sent when the installer is downloaded from a URL."
+  }
 }
 
 output "uninstall_script" {

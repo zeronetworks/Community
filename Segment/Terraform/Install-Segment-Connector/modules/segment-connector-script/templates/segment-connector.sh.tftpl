@@ -27,6 +27,7 @@ ACTION='${action}'
 STAGING_DIR='${staging_dir}'
 IDENTITY_FILE='${identity_file}'
 INSTALLER_URL='${installer_url}'
+URL_TOKEN_HEADER='${url_token_header}'
 INSTALLER_ZIP_PATH='${installer_zip_path}'
 TOKEN_SOURCE='${token_source}'
 TOKEN_FILE='${token_file_path}'
@@ -115,13 +116,67 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 # Downloads a URL to a file. $1 = URL, $2 = destination file.
+# $3 = "auth" sends the install token in the header named by URL_TOKEN_HEADER. This only
+# happens when URL_TOKEN_HEADER and TOKEN are both set. Redirects are not followed in that
+# mode, so the header (and token) cannot be forwarded to another host. The token is never
+# passed in a command line (argv): curl and wget read it from a config file or stdin, and
+# python reads it from its environment.
 download() {
+  local url="$1" dest="$2" mode="$${3:-}" hdr_value="" cfg="" code=""
+  if [ "$mode" = "auth" ] && [ -n "$URL_TOKEN_HEADER" ] && [ -n "$TOKEN" ]; then
+    if command -v curl >/dev/null 2>&1; then
+      # Escape backslash and double quote for the quoted value in the curl config line.
+      hdr_value="$(printf '%s' "$TOKEN" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+      # Without -L, curl does not follow redirects, and -f alone does not fail on a 3xx,
+      # so the HTTP status is checked here: only 200 counts as a download.
+      code="$(printf 'header = "%s: %s"\n' "$URL_TOKEN_HEADER" "$hdr_value" \
+        | curl -fsS --retry 3 -K - -o "$dest" -w '%%{http_code}' "$url")" || return 1
+      if [ "$code" != "200" ]; then
+        rm -f -- "$dest"
+        return 1
+      fi
+    elif command -v wget >/dev/null 2>&1; then
+      cfg="$(mktemp "$STAGING_DIR/wget-header.XXXXXX")"
+      printf 'header = %s: %s\n' "$URL_TOKEN_HEADER" "$TOKEN" >"$cfg"
+      WGETRC="$cfg" wget -q --max-redirect=0 -O "$dest" "$url"
+      local rc=$?
+      rm -f -- "$cfg"
+      return "$rc"
+    elif [ -n "$PY" ]; then
+      ZN_DL_HEADER_VALUE="$TOKEN" "$PY" -I - "$url" "$dest" "$URL_TOKEN_HEADER" <<'PYEOF'
+import os, sys
+try:
+    from urllib.request import HTTPRedirectHandler, Request, build_opener
+except ImportError:
+    from urllib2 import HTTPRedirectHandler, Request, build_opener
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("the server redirected the installer download; redirects are not followed")
+
+url, dest, name = sys.argv[1], sys.argv[2], sys.argv[3]
+req = Request(url, headers={name: os.environ.get("ZN_DL_HEADER_VALUE", "")})
+resp = build_opener(NoRedirect).open(req)
+with open(dest, "wb") as out:
+    while True:
+        chunk = resp.read(65536)
+        if not chunk:
+            break
+        out.write(chunk)
+PYEOF
+    else
+      log "ERROR: none of curl, wget or python is available to download the installer."
+      return 1
+    fi
+    return
+  fi
+
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    curl -fsSL --retry 3 -o "$dest" "$url"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget -q -O "$dest" "$url"
   elif [ -n "$PY" ]; then
-    "$PY" -I - "$1" "$2" <<'PYEOF'
+    "$PY" -I - "$url" "$dest" <<'PYEOF'
 import sys
 try:
     from urllib.request import urlretrieve
@@ -144,7 +199,12 @@ get_installer_zip() {
   elif [ -n "$INSTALLER_URL" ]; then
     ZIP_FILE="$STAGING_DIR/installer.zip"
     log "Downloading the installer package."
-    download "$INSTALLER_URL" "$ZIP_FILE" || fail "Could not download the installer package from installer_url."
+    if ! download "$INSTALLER_URL" "$ZIP_FILE" auth; then
+      if [ -n "$URL_TOKEN_HEADER" ]; then
+        fail "Could not download the installer package from installer_url. Redirects are not followed when installer_url_token_header is set; check the URL and that the server accepts the token in the $URL_TOKEN_HEADER header."
+      fi
+      fail "Could not download the installer package from installer_url."
+    fi
     ZIP_DOWNLOADED="true"
   else
     case "$INSTALLER_ZIP_PATH" in
@@ -587,6 +647,11 @@ if [ "$ACTION" = "install" ]; then
   probe_runtime_prerequisites
 fi
 
+# Step: read the token once, before the installer package is fetched. The token is needed
+# for the download (when installer_url_token_header is set) and for the installer itself.
+# A file-source token is deleted when it is read.
+read_token
+
 # Step: get the installer binary. Uninstall reuses a binary that is already in the staging folder.
 if [ "$ACTION" = "uninstall" ]; then
   BIN="$(find_binary)"
@@ -602,9 +667,6 @@ chmod 0755 "$BIN"
 if [ "$REPORT_VERSION" = "true" ]; then
   report_installer_version
 fi
-
-# Step: read the token. Install and uninstall both need it.
-read_token
 
 # Step: record the start time, so the connection check ignores older log lines.
 SINCE="$(date -u +%Y-%m-%dT%H:%M:%S)"
