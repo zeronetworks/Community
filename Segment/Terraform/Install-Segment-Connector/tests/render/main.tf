@@ -86,22 +86,36 @@ variable "verify_strict" {
   default     = false
 }
 
+variable "installer_url" {
+  description = "HTTPS link the script downloads the installer zip from (empty uses the zip path)."
+  type        = string
+  default     = ""
+}
+
+variable "installer_url_token_header" {
+  description = "Header that carries the install token on the installer_url download (for example Authorization)."
+  type        = string
+  default     = ""
+}
+
 # The core module with the test values.
 module "script" {
   source = "../../modules/segment-connector-script"
 
-  token_source     = var.token_source
-  token_file_path  = var.token_file_path
-  reinstall        = var.reinstall
-  download_timeout = var.download_timeout
-  allow_create     = var.allow_create
-  asset_fqdn       = var.asset_fqdn
-  asset_name       = var.asset_name
-  with_static_ip   = var.with_static_ip
-  asset_id         = var.asset_id
-  force            = var.force
-  verify_timeout   = var.verify_timeout
-  verify_strict    = var.verify_strict
+  token_source               = var.token_source
+  token_file_path            = var.token_file_path
+  reinstall                  = var.reinstall
+  download_timeout           = var.download_timeout
+  allow_create               = var.allow_create
+  asset_fqdn                 = var.asset_fqdn
+  asset_name                 = var.asset_name
+  with_static_ip             = var.with_static_ip
+  asset_id                   = var.asset_id
+  force                      = var.force
+  verify_timeout             = var.verify_timeout
+  verify_strict              = var.verify_strict
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
 }
 
 # The install script, printed as plain text by "terraform output -raw".
