@@ -5,8 +5,8 @@ It uses AWS Systems Manager (SSM). You do not need SSH access to the instances.
 
 ## What it creates
 
-1. Three files in an S3 bucket:
-   - the installer zip,
+1. Files in an S3 bucket:
+   - the installer zip (only when you upload it with `installer_zip_local_path`),
    - a shell script that runs the installer,
    - the enrollment token (encrypted).
 2. An SSM **document**. This is a list of steps that SSM runs on each instance.
@@ -15,10 +15,25 @@ It uses AWS Systems Manager (SSM). You do not need SSH access to the instances.
 On each instance, the steps do this in order:
 
 1. Make a private staging folder (readable by root only).
-2. Download the installer zip from S3.
+2. Download the installer zip from S3 (zip mode only).
 3. Download the script from S3.
 4. Download the token file from S3.
-5. Check the three files are there, lock the token file, and run the script.
+5. Check the files are there, lock the token file, and run the script.
+   In URL mode the script downloads the installer zip from `installer_url` itself.
+
+## Choose where the installer comes from
+
+Set **exactly one** of these:
+
+- `installer_zip_local_path`: the path on your computer to the zip. Terraform uploads it to S3.
+- `installer_url`: an `https://` address. The instances download the zip from it.
+  Terraform does not upload the zip. The instances need outbound HTTPS to that host.
+
+If you set both, or neither, `terraform plan` fails with a clear message.
+
+With `installer_url`, the enrollment token is not sent unless you set
+`installer_url_token_header`. When you set it, the token is sent in that HTTP header
+to that host only. Redirects are not followed, so the URL must serve the zip directly.
 
 The token is never written into the SSM document. SSM documents cannot read
 SecureString parameters, so the token travels in an encrypted S3 file instead.
@@ -50,6 +65,15 @@ module "connector" {
 }
 ```
 
+To have the instances download the installer instead of uploading it, replace
+`installer_zip_local_path` with a URL (and, if the host needs the token, a header name):
+
+```hcl
+  installer_zip_local_path   = ""
+  installer_url              = "https://downloads.example.com/segment-connector-linux-installer.zip"
+  installer_url_token_header = "Authorization"
+```
+
 To keep the token in Terraform instead, leave `token_s3_key` empty and set
 `token` (for example from a `TF_VAR_token` environment variable or a
 `*.tfvars` file that is not committed).
@@ -69,11 +93,13 @@ aws s3 cp enrollment.dat s3://my-connector-bucket/zn-segment-connector/enrollmen
 | --- | --- | --- |
 | `instance_ids` | EC2 instance IDs to install on. **Required.** | - |
 | `bucket_name` | S3 bucket for the files. **Required.** | - |
-| `installer_zip_local_path` | Path on your computer to the installer zip. **Required.** | - |
+| `installer_zip_local_path` | Path on your computer to the installer zip. Set this OR `installer_url`. | `""` |
+| `installer_url` | `https://` URL the instances download the zip from. Set this OR `installer_zip_local_path`. | `""` |
+| `installer_url_token_header` | Header name to send the token in when downloading from `installer_url`. Letters, numbers and dashes only. Empty sends no token. | `""` |
 | `token` | Enrollment token. Sensitive. Used only when `token_s3_key` is empty. | `""` |
 | `token_s3_key` | S3 key of a token file you uploaded yourself. Terraform then does not store the token. | `""` |
 | `key_prefix` | Folder prefix for the S3 files. Must end with `/`. | `zn-segment-connector/` |
-| `kms_key_id` | KMS key ARN for encrypting the S3 files. Empty means AES256. | `""` |
+| `kms_key_id` | KMS key ARN (`arn:aws:kms:...`) for encrypting the S3 files. Empty means AES256. | `""` |
 | `instance_role_name` | IAM role to attach the read-only policy to. Empty means no attachment. | `""` |
 | `document_name` | SSM document name. Must be unique per account and region. | `zn-segment-connector-install` |
 | `execution_timeout_seconds` | Time limit for each SSM step. | `1800` |
@@ -92,7 +118,6 @@ These match the core script module. The defaults are the same.
 | `identity_file`, `log_file` | Files on the instance for the connector identity and the log. |
 | `run_as` | `zn-user` or `root`. |
 | `force` | Pass the force flag to the installer. |
-| `installer_url` | Optional `https://` address. If set, the instance uses it instead of the S3 copy. |
 | `asset_id`, `asset_fqdn`, `asset_name` | Asset details. `asset_fqdn` and `asset_name` need `allow_create`. |
 | `allow_create`, `with_static_ip` | Asset creation options. |
 | `installer_env` | Extra environment variables for the installer. |
@@ -128,6 +153,17 @@ aws ssm list-command-invocations --details \
 - The token file is deleted by the script after it is read.
 - The IAM policy only allows reading the connector files under `key_prefix`
   (and the token key, if you set `token_s3_key`).
+- `installer_url_token_header` sends the token to the host in `installer_url`.
+  Only use a host you trust, and use HTTPS.
+- `kms_key_id` must be a key ARN, because it is used in an IAM policy.
+  With a customer-managed key, the **key policy** must also allow the instance role
+  `kms:Decrypt` on that key. The IAM policy alone is not enough.
+
+## Provider version
+
+The module requires the AWS provider `>= 5.0, < 6.0`. The module reads
+`data.aws_region.current.name`, which is deprecated in provider v6. Update the module
+before you allow provider v6.
 
 ## Limits and notes
 
@@ -143,7 +179,8 @@ aws ssm list-command-invocations --details \
 
 The tests use a fake AWS provider, so no AWS account is needed. They check the
 step order, the download addresses, the encryption, the association targets, that the
-token is not in the document, and that the IAM policy is limited to the key prefix.
+token is not in the document, that the IAM policy is limited to the key prefix, and
+that exactly one installer source is set. They also cover URL mode.
 
 ```bash
 cd modules/aws-ec2

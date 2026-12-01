@@ -40,6 +40,11 @@ variable "kms_key_id" {
   description = "Optional. The ARN of a KMS key. When set, the S3 files are encrypted with this key, and the instance role needs kms:Decrypt on it. Leave empty to use S3's default encryption (AES256)."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.kms_key_id == "" || can(regex("^arn:[^:]+:kms:", var.kms_key_id))
+    error_message = "kms_key_id must be a KMS key ARN (arn:aws:kms:...) because it is used in an IAM policy."
+  }
 }
 
 variable "instance_role_name" {
@@ -83,8 +88,9 @@ variable "document_name" {
 }
 
 variable "installer_zip_local_path" {
-  description = "The path on your computer to the Segment Connector Linux installer zip. Terraform uploads this file to S3."
+  description = "Optional. The path on your computer to the Segment Connector Linux installer zip. Terraform uploads this file to S3. Set this OR installer_url, not both."
   type        = string
+  default     = ""
 }
 
 variable "token" {
@@ -148,13 +154,29 @@ variable "force" {
 }
 
 variable "installer_url" {
-  description = "Optional. An https:// address to download the installer from. If set, the instance uses this address instead of the copy in S3. Leave empty to use the S3 copy."
+  description = "HTTPS URL the instance downloads the installer zip from. Set this OR installer_zip_local_path, not both."
   type        = string
   default     = ""
 
   validation {
     condition     = var.installer_url == "" || can(regex("^https://", var.installer_url))
     error_message = "installer_url must be empty or start with https://."
+  }
+
+  validation {
+    condition     = !strcontains(var.installer_url, "'")
+    error_message = "installer_url must not contain a single quote."
+  }
+}
+
+variable "installer_url_token_header" {
+  description = "Optional. The name of an HTTP header to send the enrollment token in when the instance downloads installer_url (for example Authorization). The token is sent to that host only. Leave empty to send no token."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.installer_url_token_header == "" || can(regex("^[A-Za-z0-9-]+$", var.installer_url_token_header))
+    error_message = "installer_url_token_header must be empty or a header name with only letters, numbers and dashes."
   }
 }
 

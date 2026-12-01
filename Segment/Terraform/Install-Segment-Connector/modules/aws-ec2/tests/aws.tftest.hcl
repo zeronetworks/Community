@@ -209,3 +209,84 @@ run "uninstall_plan" {
     error_message = "Uninstall must still target InstanceIds."
   }
 }
+
+# Test 6: URL mode. No zip is uploaded, and the document has no zip download or zip check.
+run "url_only_plan" {
+  command = plan
+
+  variables {
+    installer_zip_local_path   = ""
+    installer_url              = "https://example.com/installer.zip"
+    installer_url_token_header = "Authorization"
+  }
+
+  assert {
+    condition     = length(aws_s3_object.installer) == 0
+    error_message = "In URL mode Terraform must not upload the installer zip."
+  }
+
+  assert {
+    condition = jsonencode([
+      for s in jsondecode(aws_ssm_document.install.content).mainSteps : s.name
+      ]) == jsonencode([
+      "prepareStagingFolder",
+      "downloadScript",
+      "downloadToken",
+      "runInstallerScript",
+    ])
+    error_message = "In URL mode the document must have no downloadInstallerZip step, and the other steps must remain."
+  }
+
+  assert {
+    condition = !anytrue([
+      for c in [for s in jsondecode(aws_ssm_document.install.content).mainSteps : s if s.name == "runInstallerScript"][0].inputs.runCommand :
+      strcontains(c, "segment-connector-linux-installer.zip")
+    ])
+    error_message = "In URL mode the run step must not check for the installer zip file."
+  }
+
+  assert {
+    condition     = jsondecode(aws_ssm_document.install.content).schemaVersion == "2.2"
+    error_message = "The SSM document must keep schemaVersion 2.2."
+  }
+}
+
+# Test 7: both a zip and a URL are set. This must fail with a clear message.
+run "rejects_both_zip_and_url" {
+  command = plan
+
+  variables {
+    installer_url = "https://example.com/installer.zip"
+  }
+
+  expect_failures = [
+    terraform_data.inputs_check,
+  ]
+}
+
+# Test 8: neither a zip nor a URL is set. This must fail with a clear message.
+run "rejects_neither_zip_nor_url" {
+  command = plan
+
+  variables {
+    installer_zip_local_path = ""
+    installer_url            = ""
+  }
+
+  expect_failures = [
+    terraform_data.inputs_check,
+  ]
+}
+
+# Test 9: a KMS value that is not an ARN must be rejected, because it goes into an IAM policy.
+run "rejects_non_arn_kms_key" {
+  command = plan
+
+  variables {
+    kms_key_id = "alias/foo"
+  }
+
+  expect_failures = [
+    var.kms_key_id,
+  ]
+}

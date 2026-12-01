@@ -15,6 +15,12 @@ data "aws_region" "current" {}
 data "aws_partition" "current" {}
 
 locals {
+  # ----- Where the installer comes from -----
+
+  # True when the installer zip is uploaded from this computer to S3.
+  # False when the instances download it from installer_url instead.
+  use_zip = var.installer_zip_local_path != ""
+
   # ----- S3 file locations -----
 
   # The S3 keys (paths inside the bucket) for each file.
@@ -108,23 +114,25 @@ locals {
     }
   }
 
-  # Step 5: check the three files are there, lock down the token file, then run the script.
+  # Step 5: check the files are there, lock down the token file, then run the script.
   # The script reads the token and deletes the token file when it is done.
+  # The installer zip is only checked in zip mode, because in URL mode the script downloads it.
   step_run_script = {
     action         = "aws:runShellScript"
     name           = "runInstallerScript"
     timeoutSeconds = var.execution_timeout_seconds
     onFailure      = "Abort"
     inputs = {
-      runCommand = [
-        "set -eu",
-        "umask 077",
-        "test -f '${local.installer_path}'",
-        "test -f '${local.script_path}'",
-        "test -f '${local.token_path}'",
-        "chmod 0600 '${local.token_path}'",
-        "bash '${local.script_path}'",
-      ]
+      runCommand = concat(
+        ["set -eu", "umask 077"],
+        local.use_zip ? ["test -f '${local.installer_path}'"] : [],
+        [
+          "test -f '${local.script_path}'",
+          "test -f '${local.token_path}'",
+          "chmod 0600 '${local.token_path}'",
+          "bash '${local.script_path}'",
+        ],
+      )
     }
   }
 
@@ -177,30 +185,33 @@ module "script" {
   token_source    = "file"
   token_file_path = local.token_path
 
-  # The installer zip sits in the same folder as the script.
-  installer_zip_path = local.installer_file
+  # In zip mode the installer zip sits in the same folder as the script.
+  # In URL mode pass the core module's default name (null is not allowed by its validation),
+  # because the instances download the zip from installer_url instead.
+  installer_zip_path = local.use_zip ? local.installer_file : "segment-connector-linux-installer.zip"
 
   # Shared options, passed straight through.
-  action            = var.action
-  staging_dir       = var.staging_dir
-  identity_file     = var.identity_file
-  run_as            = var.run_as
-  force             = var.force
-  installer_url     = var.installer_url
-  asset_id          = var.asset_id
-  asset_fqdn        = var.asset_fqdn
-  asset_name        = var.asset_name
-  allow_create      = var.allow_create
-  with_static_ip    = var.with_static_ip
-  installer_env     = var.installer_env
-  download_timeout  = var.download_timeout
-  trace             = var.trace
-  log_to_console    = var.log_to_console
-  report_version    = var.report_version
-  verify_connection = var.verify_connection
-  verify_timeout    = var.verify_timeout
-  verify_strict     = var.verify_strict
-  log_file          = var.log_file
+  action                     = var.action
+  staging_dir                = var.staging_dir
+  identity_file              = var.identity_file
+  run_as                     = var.run_as
+  force                      = var.force
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
+  asset_id                   = var.asset_id
+  asset_fqdn                 = var.asset_fqdn
+  asset_name                 = var.asset_name
+  allow_create               = var.allow_create
+  with_static_ip             = var.with_static_ip
+  installer_env              = var.installer_env
+  download_timeout           = var.download_timeout
+  trace                      = var.trace
+  log_to_console             = var.log_to_console
+  report_version             = var.report_version
+  verify_connection          = var.verify_connection
+  verify_timeout             = var.verify_timeout
+  verify_strict              = var.verify_strict
+  log_file                   = var.log_file
 
   # Any non-empty reinstall trigger means "reinstall".
   reinstall = var.reinstall_trigger != ""
@@ -208,12 +219,14 @@ module "script" {
 
 # ----- S3 uploads -----
 
-# The installer zip. The instances download this file.
+# The installer zip. The instances download this file. Only created in zip mode.
 resource "aws_s3_object" "installer" {
+  count = local.use_zip ? 1 : 0
+
   bucket                 = var.bucket_name
   key                    = local.installer_key
   source                 = var.installer_zip_local_path
-  source_hash            = filemd5(var.installer_zip_local_path)
+  source_hash            = local.use_zip ? filemd5(var.installer_zip_local_path) : null
   server_side_encryption = local.s3_encryption
   kms_key_id             = local.s3_kms_key
 }
@@ -246,6 +259,24 @@ resource "aws_s3_object" "token" {
   }
 }
 
+# ----- Input checks -----
+
+# Checks that exactly one installer source is set: a local zip or installer_url.
+# A resource with no count, so it is always planned. The SSM document depends on it.
+resource "terraform_data" "inputs_check" {
+  lifecycle {
+    precondition {
+      condition     = local.use_zip || var.installer_url != ""
+      error_message = "Set installer_zip_local_path (upload the zip from this computer) or installer_url (the instances download it), one of them."
+    }
+
+    precondition {
+      condition     = !(local.use_zip && var.installer_url != "")
+      error_message = "Set only one of installer_zip_local_path or installer_url, not both."
+    }
+  }
+}
+
 # ----- SSM document -----
 
 # The SSM document: the list of steps that SSM runs on each instance.
@@ -255,16 +286,21 @@ resource "aws_ssm_document" "install" {
   document_type   = "Command"
   document_format = "JSON"
 
+  depends_on = [terraform_data.inputs_check]
+
   content = jsonencode({
     schemaVersion = "2.2"
     description   = "Downloads and runs the Zero Networks Segment Connector installer from S3."
-    mainSteps = [
-      local.step_prepare,
-      local.step_download_installer,
-      local.step_download_script,
-      local.step_download_token,
-      local.step_run_script,
-    ]
+    mainSteps = concat(
+      [local.step_prepare],
+      # The zip download step is only needed in zip mode.
+      local.use_zip ? [local.step_download_installer] : [],
+      [
+        local.step_download_script,
+        local.step_download_token,
+        local.step_run_script,
+      ],
+    )
   })
 }
 
@@ -275,7 +311,8 @@ resource "aws_ssm_document" "install" {
 resource "terraform_data" "rerun" {
   input = sha1(join("|", [
     local.chosen_script,
-    filemd5(var.installer_zip_local_path),
+    local.use_zip ? filemd5(var.installer_zip_local_path) : "",
+    var.installer_url,
     local.token_version,
     var.reinstall_trigger,
     var.action,
