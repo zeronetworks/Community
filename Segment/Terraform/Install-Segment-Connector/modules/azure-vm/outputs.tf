@@ -1,8 +1,8 @@
 # Values this module hands back after an apply.
 
 output "extension_ids" {
-  description = "Map from VM resource ID to the ID of its CustomScript extension."
-  value       = { for vm_id, ext in azurerm_virtual_machine_extension.script : vm_id => ext.id }
+  description = "Map from the VM's index in virtual_machine_ids (as a string: \"0\", \"1\", ...) to the ID of its CustomScript extension."
+  value       = { for idx, ext in azurerm_virtual_machine_extension.script : idx => ext.id }
 }
 
 output "how_to_view_output" {
@@ -21,4 +21,9 @@ output "settings_timestamp" {
   description = "The re-run number that goes into the extension settings. It changes when a re-run is needed. Marked sensitive because it is computed from the install script, which the core module marks sensitive."
   value       = local.rerun_timestamp
   sensitive   = true
+}
+
+output "sas_window_fingerprint" {
+  description = "Hash of the VM list that the download link's time window is tied to. It changes when VMs are added, removed or reordered, which mints a new link. Not secret: it is a SHA-1 hash of the resource IDs."
+  value       = time_static.sas.triggers["vm_ids"]
 }

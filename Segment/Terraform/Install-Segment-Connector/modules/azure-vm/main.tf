@@ -2,10 +2,15 @@
 #
 # What this file does, in order:
 #   1. Builds the install script with the core module.
-#   2. Uploads the installer zip and the script to a blob container.
+#   2. Uploads the script (and the installer zip, if a local zip is given)
+#      to a blob container.
 #   3. Makes a short-lived read-only link (SAS) to that container.
 #   4. Adds a CustomScript extension to each VM. The VM downloads the
-#      two files and runs the script.
+#      files and runs the script.
+#
+# The installer comes from exactly one of two places:
+#   - installer_zip_local_path: Terraform uploads the zip to the container.
+#   - installer_url: the VM downloads the zip from that HTTPS URL.
 
 # ---------------------------------------------------------------
 # Local values: names, the token setting, and the re-run number
@@ -14,14 +19,21 @@
 locals {
   # Names of the two files in the blob container.
   script_blob_name = "segment-connector.sh"
-  zip_blob_name    = basename(var.installer_zip_local_path)
+
+  # True when the zip is uploaded from this computer. False when the VM
+  # downloads it from installer_url instead.
+  use_zip = var.installer_zip_local_path != ""
+
+  # Name of the zip in the blob container. Empty when no zip is uploaded.
+  zip_blob_name = local.use_zip ? basename(var.installer_zip_local_path) : ""
 
   # The core script reads the token from an environment variable
   # (token_source "env") or from Key Vault (token_source "azure_key_vault").
   token_source = var.token_delivery == "key_vault" ? "azure_key_vault" : "env"
 
-  # Fingerprint of the zip file. Used to decide when to re-run.
-  zip_md5 = filemd5(var.installer_zip_local_path)
+  # Fingerprint of the zip file. Used to decide when to re-run. Only read
+  # when a local zip is given, so URL mode never touches the file.
+  zip_md5 = local.use_zip ? filemd5(var.installer_zip_local_path) : ""
 
   # Text of the install script, from the core module.
   script_content = module.script.install_script
@@ -33,6 +45,7 @@ locals {
   rerun_timestamp = parseint(substr(sha1(join("|", [
     sha1(local.script_content),
     local.zip_md5,
+    var.installer_url,
     var.reinstall_trigger,
     var.action,
   ])), 0, 7), 16)
@@ -54,11 +67,12 @@ locals {
   sas_token = try(data.azurerm_storage_account_blob_container_sas.this[0].sas, "")
 
   # Download links the VM fetches. In SAS mode each link ends with the
-  # suffix; in managed identity mode the suffix is empty.
-  file_uris = [
-    "${azurerm_storage_blob.script.url}${local.sas_token}",
-    "${azurerm_storage_blob.installer.url}${local.sas_token}",
-  ]
+  # suffix; in managed identity mode the suffix is empty. The zip link is
+  # only present when the zip is uploaded (a for expression, so no index
+  # into an empty count).
+  script_file_uri = "${azurerm_storage_blob.script.url}${local.sas_token}"
+  zip_file_uris   = [for blob in azurerm_storage_blob.installer : "${blob.url}${local.sas_token}"]
+  file_uris       = concat([local.script_file_uri], local.zip_file_uris)
 }
 
 # ---------------------------------------------------------------
@@ -75,9 +89,10 @@ module "script" {
   azure_managed_identity_client_id = var.azure_managed_identity_client_id
 
   # The zip sits next to the script on the VM, so the script finds it
-  # by its file name alone.
-  installer_zip_path = local.zip_blob_name
-  installer_url      = var.installer_url
+  # by its file name alone. In URL mode the core default name is used.
+  installer_zip_path         = local.use_zip ? local.zip_blob_name : "segment-connector-linux-installer.zip"
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
 
   staging_dir   = var.staging_dir
   identity_file = var.identity_file
@@ -106,6 +121,27 @@ module "script" {
 }
 
 # ---------------------------------------------------------------
+# Input checks: exactly one installer source
+# ---------------------------------------------------------------
+
+# A resource with no for_each, so the checks run on every plan, even when
+# virtual_machine_ids is empty (the extension below has no instances then,
+# so its own preconditions would never run).
+resource "terraform_data" "inputs_check" {
+  lifecycle {
+    precondition {
+      condition     = var.installer_zip_local_path != "" || var.installer_url != ""
+      error_message = "Set installer_zip_local_path or installer_url."
+    }
+
+    precondition {
+      condition     = !(var.installer_zip_local_path != "" && var.installer_url != "")
+      error_message = "Set only one of installer_zip_local_path and installer_url."
+    }
+  }
+}
+
+# ---------------------------------------------------------------
 # Storage: the zip and the script go into an existing container
 # ---------------------------------------------------------------
 
@@ -115,8 +151,11 @@ data "azurerm_storage_account" "this" {
   resource_group_name = var.storage_resource_group_name
 }
 
-# The installer zip. Terraform uploads it from the local file.
+# The installer zip. Terraform uploads it from the local file. Only created
+# when installer_zip_local_path is set (otherwise the VM uses installer_url).
 resource "azurerm_storage_blob" "installer" {
+  count = local.use_zip ? 1 : 0
+
   name                   = local.zip_blob_name
   storage_account_name   = var.storage_account_name
   storage_container_name = var.storage_container_name
@@ -141,12 +180,18 @@ resource "azurerm_storage_blob" "script" {
 # ---------------------------------------------------------------
 
 # A fixed time point. It is set when Terraform first creates it and is
-# only renewed when the re-run trigger or the link lifetime changes. This
-# keeps the plan steady between runs.
+# only renewed when one of the triggers changes. This keeps the plan steady
+# between runs.
 resource "time_static" "sas" {
   triggers = {
     reinstall_trigger = var.reinstall_trigger
     sas_hours         = tostring(var.sas_hours)
+
+    # Adding, removing or reordering VMs starts a new link window. Without
+    # this, a VM added weeks later could get a link that expires before it
+    # downloads. The hash keeps the list out of plain text here.
+    # Unknown until apply when a VM is created in the same configuration.
+    vm_ids = sha1(join(",", var.virtual_machine_ids))
   }
 }
 
@@ -180,11 +225,16 @@ data "azurerm_storage_account_blob_container_sas" "this" {
 # ---------------------------------------------------------------
 
 resource "azurerm_virtual_machine_extension" "script" {
-  # One extension per VM. The key is the VM's resource ID.
-  for_each = var.virtual_machine_ids
+  # One extension per VM. The key is the VM's position in
+  # virtual_machine_ids ("0", "1", ...). Keys by position let VM IDs that
+  # are only known after apply be used. Put new VMs at the end of the list.
+  for_each = { for i, id in var.virtual_machine_ids : tostring(i) => id }
 
   name               = var.extension_name
   virtual_machine_id = each.value
+
+  # Make a bad installer input fail at plan time, even with no VMs.
+  depends_on = [terraform_data.inputs_check]
 
   # Azure's own CustomScript extension for Linux, version 2.1.
   publisher            = "Microsoft.Azure.Extensions"
@@ -219,6 +269,18 @@ resource "azurerm_virtual_machine_extension" "script" {
     precondition {
       condition     = var.token_delivery != "protected_settings" || var.token != ""
       error_message = "token must be set when token_delivery is \"protected_settings\"."
+    }
+
+    # Same installer checks as terraform_data.inputs_check, repeated here
+    # so the error also shows on the extension itself.
+    precondition {
+      condition     = var.installer_zip_local_path != "" || var.installer_url != ""
+      error_message = "Set installer_zip_local_path or installer_url."
+    }
+
+    precondition {
+      condition     = !(var.installer_zip_local_path != "" && var.installer_url != "")
+      error_message = "Set only one of installer_zip_local_path and installer_url."
     }
   }
 }

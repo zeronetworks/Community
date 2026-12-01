@@ -8,8 +8,8 @@
 # ---------------------------------------------------------------
 
 variable "virtual_machine_ids" {
-  description = "Full Azure resource IDs of the Linux VMs to install the connector on. One CustomScript extension is created per ID."
-  type        = set(string)
+  description = "Full Azure resource IDs of the Linux VMs to install the connector on. One CustomScript extension is created per ID. Order matters: each extension is keyed by its index in this list (\"0\", \"1\", ...). Put new VMs at the END of the list. Changing the order replaces the extensions. A list (not a set) is used so that IDs of VMs created in the same configuration work at plan time."
+  type        = list(string)
 }
 
 variable "storage_account_name" {
@@ -28,8 +28,9 @@ variable "storage_container_name" {
 }
 
 variable "installer_zip_local_path" {
-  description = "Path on this computer to the Segment Connector Linux installer zip. Terraform uploads it to the blob container."
+  description = "Path on this computer to the Segment Connector Linux installer zip. Terraform uploads it to the blob container. Set this OR installer_url, not both."
   type        = string
+  default     = ""
 }
 
 # ---------------------------------------------------------------
@@ -65,9 +66,9 @@ variable "managed_identity_client_id" {
 }
 
 variable "sas_hours" {
-  description = "How many hours the download link (SAS) stays valid. Only used when blob_download = \"sas\"."
+  description = "How many hours the download link (SAS) stays valid. Only used when blob_download = \"sas\". The link is minted when the VM list or the trigger values change, so it must outlast the time a VM takes to download and run the installer."
   type        = number
-  default     = 4
+  default     = 24
 
   validation {
     condition     = var.sas_hours >= 1
@@ -138,9 +139,25 @@ variable "action" {
 }
 
 variable "installer_url" {
-  description = "Optional HTTPS URL to download the installer from instead of the zip in storage. Empty means use the uploaded zip."
+  description = "HTTPS URL the VM downloads the installer zip from. Set this OR installer_zip_local_path, not both."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.installer_url == "" || can(regex("^https://", var.installer_url))
+    error_message = "installer_url must be empty or start with https://."
+  }
+}
+
+variable "installer_url_token_header" {
+  description = "Optional HTTP header name the VM sends with the installer_url download (for example \"Authorization\"). Needs installer_url. Empty means no header is sent."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.installer_url_token_header == "" || can(regex("^[A-Za-z0-9-]+$", var.installer_url_token_header))
+    error_message = "installer_url_token_header must be empty or an HTTP header name made of letters, digits and hyphens."
+  }
 }
 
 variable "staging_dir" {

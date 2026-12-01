@@ -39,6 +39,12 @@ module "segment_connector" {
 }
 ```
 
+To have the VMs download the zip from a URL instead, set `installer_url` and
+leave `installer_zip_local_path` empty (`""`). Set one of the two, not both.
+Terraform checks this at plan time. With `installer_url`, nothing is uploaded
+for the zip, and the VM fetches it over HTTPS. Add `installer_url_token_header`
+(for example `"Authorization"`) if the download needs a header.
+
 Then run:
 
 ```sh
@@ -68,17 +74,36 @@ and give the VM's identity the "get secret" permission on the vault. Set
 Set with `blob_download`:
 
 - `sas` (default): Terraform creates a read-only link to the container that
-  lasts `sas_hours` (default 4). The VM uses that link. The link is stored in
+  lasts `sas_hours` (default 24). The VM uses that link. The link is stored in
   the extension's protected settings.
 - `managed_identity`: the VM reads the blobs with its own identity. Give that
   identity the "Storage Blob Data Reader" role on the container. Set
   `managed_identity_client_id` for a user-assigned identity, or leave it empty
-  for the system-assigned one.
+  for the system-assigned one. The role must be on the container (or the
+  storage account) before the install runs, or the download fails.
+
+The link is minted when Terraform creates the time window. That happens the
+first time it is planned, and again when the VM list changes (a VM is added,
+removed or reordered), when `reinstall_trigger` changes, or when `sas_hours`
+changes. Adding a VM therefore gives every VM a fresh link, not only the new
+one. A link that was minted earlier and has expired is not renewed on its own,
+so apply again after `sas_hours` has passed if an install has to run again.
+
+## Choosing VMs
+
+`virtual_machine_ids` is a list. Each VM gets its extension under its position
+in the list (`"0"`, `"1"`, ...). Put new VMs at the **end** of the list. If you
+insert or reorder VMs in the middle, the extensions after that point are
+replaced. Keeping the list in order keeps the plan small.
+
+VM IDs can come from VMs created in the same configuration, because the list
+is read at plan time with a known length.
 
 ## Re-running the install
 
 - The script runs when the extension is first created.
-- It runs again when the script, the installer zip, or `action` changes.
+- It runs again when the script, the installer zip, the `installer_url`, or
+  `action` changes.
 - To force a re-run on every VM, change `reinstall_trigger` to any new text.
 - The script does nothing if the connector is already enrolled, unless a
   re-run is forced. A forced re-run sets the installer's reinstall flag.
@@ -110,15 +135,17 @@ for what each one does. The ones specific to Azure are:
 
 | Name | Default | What it does |
 |---|---|---|
-| `virtual_machine_ids` | (required) | Full resource IDs of the VMs. |
+| `virtual_machine_ids` | (required) | List of full resource IDs of the VMs. Order matters; add new VMs at the end. |
 | `storage_account_name` | (required) | Existing storage account. |
 | `storage_resource_group_name` | (required) | Resource group of that storage account. |
 | `storage_container_name` | (required) | Existing blob container. |
-| `installer_zip_local_path` | (required) | Local path to the installer zip. |
+| `installer_zip_local_path` | `""` | Local path to the installer zip, uploaded to the container. Set this OR `installer_url`. |
+| `installer_url` | `""` | HTTPS URL the VM downloads the zip from. Set this OR `installer_zip_local_path`. |
+| `installer_url_token_header` | `""` | HTTP header name sent with the `installer_url` download. Needs `installer_url`. |
 | `token` | `""` | Enrollment token. Needed for `protected_settings`. Sensitive. |
 | `token_delivery` | `protected_settings` | `protected_settings` or `key_vault`. |
 | `blob_download` | `sas` | `sas` or `managed_identity`. |
-| `sas_hours` | `4` | How long the download link works. |
+| `sas_hours` | `24` | How long the download link works. Must be at least 1. |
 | `extension_name` | `zn-segment-connector` | Name of the VM extension. |
 | `timeout_minutes` | `30` | How long to wait for each extension to finish. |
 | `reinstall_trigger` | `""` | Change it to force a re-run. |
@@ -134,7 +161,10 @@ terraform test
 The tests use mock providers, so they do not touch Azure. They check the
 extension's publisher, type and version, that the token is only in the
 protected settings, that each VM gets one extension, and that
-`reinstall_trigger` changes the timestamp.
+`reinstall_trigger` changes the timestamp. They also cover URL mode (no zip is
+uploaded), the rule that exactly one installer source is set, a VM list whose
+IDs are only known after apply, and a new download link window when the VM
+list changes.
 
 ## Things to know
 
@@ -142,5 +172,5 @@ protected settings, that each VM gets one extension, and that
   Anyone on the VM with access to the process list can see it during that
   short window. `key_vault` avoids this.
 - The module does not create the storage container or the Key Vault.
-- Terraform only uploads the installer zip if you pass it in. If you use
-  `installer_url` instead, the uploaded zip is not used.
+- Terraform only uploads the installer zip if you pass `installer_zip_local_path`.
+  With `installer_url`, the VM downloads the zip itself.
