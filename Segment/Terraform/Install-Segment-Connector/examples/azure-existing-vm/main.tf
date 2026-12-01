@@ -36,9 +36,12 @@ module "segment_connector" {
   storage_resource_group_name = var.storage_resource_group_name
   storage_container_name      = var.storage_container_name
 
-  # The installer zip on your computer, and the token from the portal.
-  installer_zip_local_path = var.installer_zip_local_path
-  token                    = var.token
+  # The installer: set exactly one of installer_zip_local_path (uploaded from your computer)
+  # or installer_url (the VM downloads the zip itself). The token is from the portal.
+  installer_zip_local_path   = var.installer_zip_local_path
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
+  token                      = var.token
 
   # Enrollment options. Leave them at the defaults for a host already in the portal.
   allow_create   = var.allow_create

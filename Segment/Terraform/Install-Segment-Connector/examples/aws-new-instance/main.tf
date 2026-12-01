@@ -7,7 +7,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 5.0, < 6.0"
     }
   }
 }
@@ -95,9 +95,12 @@ module "segment_connector" {
   bucket_name        = aws_s3_bucket.bucket.bucket
   instance_role_name = aws_iam_role.ssm.name
 
-  # The installer zip on your computer, and the token from the portal.
-  installer_zip_local_path = var.installer_zip_local_path
-  token                    = var.token
+  # The installer: set exactly one of installer_zip_local_path (uploaded from your computer)
+  # or installer_url (the instance downloads the zip itself). The token is from the portal.
+  installer_zip_local_path   = var.installer_zip_local_path
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
+  token                      = var.token
 
   # Enrollment. A new instance is not in the portal yet, so it needs allow_create.
   allow_create   = var.allow_create

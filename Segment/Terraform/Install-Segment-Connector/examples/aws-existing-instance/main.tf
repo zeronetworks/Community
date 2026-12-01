@@ -7,7 +7,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 5.0, < 6.0"
     }
   }
 }
@@ -37,9 +37,12 @@ module "segment_connector" {
   # If the role is in another account, leave it empty and attach the instance_read_policy_json output yourself.
   instance_role_name = var.instance_role_name
 
-  # The installer zip on your computer, and the token from the portal.
-  installer_zip_local_path = var.installer_zip_local_path
-  token                    = var.token
+  # The installer: set exactly one of installer_zip_local_path (uploaded from your computer)
+  # or installer_url (the instance downloads the zip itself). The token is from the portal.
+  installer_zip_local_path   = var.installer_zip_local_path
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
+  token                      = var.token
 
   # Enrollment options. Leave them at the defaults for a host already in the portal.
   allow_create   = var.allow_create

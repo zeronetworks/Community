@@ -10,8 +10,17 @@ storage_account_name        = "stzsegmentconnector01"
 storage_resource_group_name = "rg-segment-connector"
 storage_container_name      = "segment-connector"
 
-# The installer zip you downloaded from the portal. Put it in the project's installer/ folder.
-installer_zip_local_path = "../../installer/segment-connector-linux-installer-X.Y.Z.W.zip"
+# Set EXACTLY ONE of the two options below. Uncomment the one you use and leave the other commented out.
+# Setting both, or neither, fails at plan.
+
+# Option A: upload the zip you downloaded from the portal. Put it in the project's installer/ folder.
+# Terraform uploads the zip to the storage container.
+# installer_zip_local_path = "../../installer/segment-connector-linux-installer-X.Y.Z.W.zip"
+
+# Option B: the VM downloads the zip from your own https:// link. Nothing is uploaded.
+# installer_url = "https://your-server.example.com/segment-connector-linux-installer-X.Y.Z.W.zip"
+# Optional, with option B only. The install token is sent as this header's value. Leave out for no header.
+# installer_url_token_header = "Authorization"
 
 # Enrollment. For a host already in the portal, leave these as they are.
 allow_create   = false

@@ -3,7 +3,7 @@
 Installs, reinstalls, and uninstalls the Zero Networks **Segment Connector** (the Linux lightweight agent) with Terraform.
 It is a Terraform port of the [Ansible installer](../../Ansible/Install-Segment-Connector/README.md) in this repository.
 It runs `segment-connector-linux-installer` from the installer zip you download from the Zero Networks portal.
-Terraform does the work on each VM: it uploads the zip and a small bash script, then runs the script on the VM through Azure or AWS.
+Terraform does the work on each VM: it uploads a small bash script and, unless you set `installer_url`, the zip too. It then runs the script on the VM through Azure or AWS.
 
 > **Read before you run.** This is a community example. Test it in a non-production environment first.
 > Nothing in this project has run against a real Azure or AWS account yet. See [Caveats and testing status](#caveats-and-testing-status).
@@ -18,10 +18,10 @@ Install-Segment-Connector/
 │   └── .gitkeep                           Keeps the empty folder in git
 ├── modules/
 │   ├── segment-connector-script/          Core module: builds the install and uninstall scripts (no cloud access)
+│   │   └── templates/
+│   │       └── segment-connector.sh.tftpl The bash script that runs on the VM
 │   ├── azure-vm/                          Runs the script on Azure VMs (Custom Script Extension)
 │   └── aws-ec2/                           Runs the script on EC2 instances (AWS Systems Manager)
-├── templates/
-│   └── segment-connector.sh.tftpl         The bash script that runs on the VM
 ├── examples/
 │   ├── azure-existing-vm/                 Install on a VM that already exists in Azure
 │   ├── azure-new-vm/                      Create a test Azure VM, then install
@@ -111,7 +111,12 @@ Pick one path per VM. Each example in `examples/` is one path.
 **Cloud permissions**
 
 - **Azure:** permission to read the VM, to create a VM extension on it, to read the storage account, and to upload blobs to the storage container. The default path creates a SAS token from the storage account key, so the signed-in identity needs to be able to list keys on that account.
+- **Azure managed identity:** with `blob_download = "managed_identity"`, the VM's identity needs the **Storage Blob Data Reader** role on the container.
+- **Azure SAS expiry:** the SAS link is minted when the VM list, `reinstall_trigger` or `sas_hours` changes. It stops working after `sas_hours` (default 24). If a later run needs the zip again after the link has expired, extend `sas_hours`, or change `reinstall_trigger` to mint a new link.
 - **AWS:** permission to upload to the S3 bucket, to create SSM documents and associations, and to create IAM policies on the instance role. The instance needs an instance profile with the `AmazonSSMManagedInstanceCore` policy, plus outbound access to SSM and S3.
+- **AWS KMS:** `kms_key_id` must be a KMS key ARN. With a customer-managed key, the key policy must also allow the instance role `kms:Decrypt`.
+- **AWS provider:** the AWS module and examples pin the provider to `>= 5.0, < 6.0`.
+- **AWS URL mode (`installer_url`):** the instance needs outbound HTTPS to the URL's host. Nothing is uploaded for the zip.
 
 **VM requirements**
 
@@ -221,7 +226,9 @@ module "segment_connector" {
   storage_resource_group_name = "<its resource group>"
   storage_container_name      = "<its container>"
 
+  # Set exactly one: a zip to upload, or an https:// link the VM downloads the zip from.
   installer_zip_local_path = "<path to the zip>"
+  # installer_url          = "https://<your link>"
   token                    = var.segment_connector_token
 }
 ```
@@ -235,7 +242,9 @@ module "segment_connector" {
   instance_ids = [aws_instance.x.id]
   bucket_name  = "<your S3 bucket>"
 
+  # Set exactly one: a zip to upload, or an https:// link the instance downloads the zip from.
   installer_zip_local_path = "<path to the zip>"
+  # installer_url          = "https://<your link>"
   token                    = var.segment_connector_token
 }
 ```
@@ -253,6 +262,8 @@ These are the same options as the Ansible runs. The Ansible equivalent is in the
 | Enroll with an explicit FQDN | `allow_create = true` and `asset_fqdn = "connector01.example.com"` |
 | Enroll with a static IP | `allow_create = true`, `with_static_ip = true`, `asset_name = "connector01"` |
 | Slow download link (raise the package download timeout to 600 seconds) | `download_timeout = "600"` |
+| Download the installer from your own server (no zip upload) | `installer_url = "https://..."` and `installer_zip_local_path = ""` |
+| ...and authenticate with the install token | Also set `installer_url_token_header = "Authorization"` (the token is sent as that header's value) |
 | Debugging (installer trace logging) | `trace = true` |
 | Reinstall (the installer runs again) | `reinstall = true`, or change `reinstall_trigger` to a new value |
 | Reinstall and force (replace a conflicting assetId) | `reinstall = true` and `force = true` |
@@ -274,7 +285,7 @@ Set these in `terraform.tfvars`, in the module call, or with `TF_VAR_<name>`. Th
 |---|---|---|---|---|
 | **Required** | | | | |
 | `token` | Yes | `""` (sensitive) | `segment_connector_token` | Installation token from the portal. Set it with `TF_VAR_token`. Never commit it. Used by the installer as `-token`. |
-| `installer_zip_local_path` | Yes, unless `installer_url` is set | `"segment-connector-linux-installer.zip"` | `package_filename` / `package_path` | Path to the zip on your computer. A relative path is read from the folder you run Terraform in. The cloud modules use this name for the zip. |
+| `installer_zip_local_path` | No, but set exactly one of this or `installer_url` | `""` | `package_filename` / `package_path` | Path to the zip on your computer. Terraform uploads it for the VM. A relative path is read from the folder you run Terraform in. Setting both this and `installer_url`, or neither, fails at plan. |
 | **What to run** | | | | |
 | `action` | No | `"install"` | Playbook choice | `"install"` or `"uninstall"`. |
 | `run_as` | No | `"zn-user"` | `segment_connector_run_as` | `zn-user` or `root`. Passed to the installer as `-run-as`. |
@@ -282,7 +293,8 @@ Set these in `terraform.tfvars`, in the module call, or with `TF_VAR_<name>`. Th
 | `reinstall` | No | `false` | `segment_connector_reinstall` | Run the installer even when the connector is already installed. |
 | `reinstall_trigger` | No | `""` | Terraform only | Cloud modules only. Any non-empty value turns on `reinstall`. Changing the value reruns the install. |
 | **Package and paths** | | | | |
-| `installer_url` | No | `""` | Terraform only | An `https://` link to the zip, for example a pre-signed URL. When set, the VM downloads the zip from here instead of using `installer_zip_local_path`. |
+| `installer_url` | No, but set exactly one of this or `installer_zip_local_path` | `""` | Terraform only | An `https://` link to the zip, for example a pre-signed URL. The VM downloads the zip from here, and nothing is uploaded. Setting both this and `installer_zip_local_path`, or neither, fails at plan. |
+| `installer_url_token_header` | No | `""` | Terraform only | Header name the script uses to send the install token as its value when it downloads from `installer_url`, for example `Authorization`. Empty sends no token. Needs `installer_url`. The token goes to the host in `installer_url`, so only use a server you trust. Redirects are not followed in this mode. |
 | `staging_dir` | No | `"/opt/zn-segment-connector-setup"` | `segment_connector_staging_dir` | Folder on the VM where the zip and installer are extracted. |
 | `identity_file` | No | `"/var/zeronetworks/.zn-internal/identity.json"` | `segment_connector_identity_file` | File the installer writes on success. If it exists, the install is skipped unless `reinstall = true`. |
 | `log_file` | No | `"/var/log/zn-segment-connector-terraform.log"` | Terraform only | Log file on the VM that the script writes to. |
@@ -309,13 +321,13 @@ These apply to `modules/azure-vm` and `modules/aws-ec2`. The module's own README
 
 | Variable | Module | Default | Description |
 |---|---|---|---|
-| `virtual_machine_ids` | azure-vm | (required) | Set of VM resource IDs to install on. One script runs per VM. |
+| `virtual_machine_ids` | azure-vm | (required) | List of VM resource IDs to install on. One script runs per VM. Order matters, so add new VMs at the end. |
 | `instance_ids` | aws-ec2 | (required) | List of EC2 instance IDs to install on. |
 | `storage_account_name`, `storage_resource_group_name`, `storage_container_name` | azure-vm | (required) | Storage account and container that hold the zip and script for the VMs to download. |
 | `bucket_name` | aws-ec2 | (required) | S3 bucket that holds the zip and script for the instances to download. |
 | `token_delivery` | azure-vm | `"protected_settings"` | How the token reaches the VM. `"protected_settings"` puts it in the encrypted extension settings. `"key_vault"` reads it from Azure Key Vault on the VM. |
 | `blob_download` | azure-vm | `"sas"` | How the VM downloads from the storage container. `"sas"` uses a short-lived SAS token. `"managed_identity"` uses the VM's identity. |
-| `sas_hours` | azure-vm | `4` | How long the SAS token is valid. |
+| `sas_hours` | azure-vm | `24` | How long the SAS token is valid. The link is minted when the VM list, `reinstall_trigger` or `sas_hours` changes. |
 | `extension_name` | azure-vm | `"zn-segment-connector"` | Name of the VM extension. |
 | `key_prefix` | aws-ec2 | `"zn-segment-connector/"` | Folder in the bucket for the zip and script. |
 | `token_s3_key` | aws-ec2 | `""` | Stronger option: the S3 key of a token file that you upload outside Terraform. If set, Terraform does not store the token in the state. |
@@ -373,6 +385,10 @@ A warning with the state and the last error is printed if the connector is not c
 - **Stronger options.** Upload the token yourself to the bucket, outside Terraform, and set `token_s3_key`. Then Terraform never stores the token. For Azure, use `token_delivery = "key_vault"` and keep the token in Key Vault. The VM reads it with its managed identity.
 - **User data is weak.** The user-data path puts the token in plain text in the instance's user data. Do not use it for production. See [Which path to choose](#which-path-to-choose).
 - **Never commit `terraform.tfvars` or the token.** Commit only `*.tfvars.example`. Before each commit, run `git status` and check that no `.zip`, `.tfstate`, `.tfvars` or token file is listed. The `.gitignore` covers these, but it does not check for you.
+- **The token goes to the host in `installer_url` when a header is set.** With `installer_url_token_header`, the script sends the install token as that header's value. Only point `installer_url` at a server you trust, and one that accepts the token that way.
+- **No redirects in that mode.** The script does not follow redirects when it sends the token, so the token cannot go to another host.
+- **The header is not in `ps`.** The script gives the header to `curl` as a config file on stdin, so it is not in the process arguments. The installer's `-token` argument is still visible, as described above.
+- **`installer_url` is written into the uploaded script.** The URL goes into the script that Terraform uploads, and into the state. A pre-signed URL is a live secret until it expires, so keep its expiry short.
 - The script never turns on shell tracing (`set -x`), so the token is not printed to the log.
 
 ## Troubleshooting
@@ -453,6 +469,8 @@ Only the offline checks were run. They are the T1 to T6 steps above, run locally
 - **Connector reaching the segment server from the cloud.** The VM's route to the segment server, and its DNS (including TXT lookups), have not been checked from a cloud network.
 - **Destroy behaviour.** Removing the module or running `terraform destroy` does not uninstall the agent. The exact behaviour of each destroy step is not yet tested end to end.
 - **Installer versions.** No installer version has been tested with this code. The Ansible project verified its connection check with installer 1.2.22.0 only.
+- **URL download with an auth header.** The `installer_url_token_header` path has only been exercised against a local test server in Docker, never a real endpoint.
+- **Azure extension keys.** Azure extension keys are list indexes, so reordering `virtual_machine_ids` replaces extensions.
 
 ## License
 

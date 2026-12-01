@@ -42,6 +42,8 @@ It creates no IAM role and no S3 bucket. The zip is fetched from `installer_url`
 
 ## Notes
 
+- `installer_url` is written into the user data too. A pre-signed URL is a live secret until it expires.
+- If you set `installer_url_token_header` (for example `Authorization`), its value is the install token. That value lands in the user data in plain text, just like the token itself. The header makes the token go to the host in `installer_url`, so use a server you trust. Redirects are not followed in that mode. This example is still not recommended for production.
 - Cloud-init runs the script once, at first boot. If it fails, you cannot re-run it from Terraform. Connect to the instance and run the script again by hand, or replace the instance.
 - The user data has a size limit (16 KB for EC2). The rendered script is close to that limit. If `apply` says the user data is too large, use the SSM example instead.
 - Terraform stores the user data, including the token, in the state. Protect the state (see the [project README](../../README.md#security-notes)).

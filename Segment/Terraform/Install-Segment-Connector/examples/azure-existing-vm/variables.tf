@@ -27,10 +27,23 @@ variable "storage_container_name" {
   type        = string
 }
 
-# The installer zip on your computer, and the token from the portal.
+# The installer: set exactly one of installer_zip_local_path or installer_url.
 variable "installer_zip_local_path" {
-  description = "Path to the installer zip, for example ../../installer/segment-connector-linux-installer-X.Y.Z.W.zip."
+  description = "Path to the installer zip on your computer, for example ../../installer/segment-connector-linux-installer-X.Y.Z.W.zip. Set this or installer_url, not both. Terraform uploads the zip."
   type        = string
+  default     = ""
+}
+
+variable "installer_url" {
+  description = "https:// link the VM downloads the zip from, for example a pre-signed URL. Set this or installer_zip_local_path, not both. Nothing is uploaded."
+  type        = string
+  default     = ""
+}
+
+variable "installer_url_token_header" {
+  description = "Header the VM uses to send the install token when it downloads installer_url, for example Authorization. Empty sends no token. Needs installer_url. Only use a server you trust."
+  type        = string
+  default     = ""
 }
 
 variable "token" {

@@ -28,6 +28,13 @@ variable "installer_url" {
   }
 }
 
+# Optional. The header value is the install token, so it ends up in the user data in plain text too.
+variable "installer_url_token_header" {
+  description = "Header the instance uses to send the install token when it downloads installer_url, for example Authorization. Empty sends no token. The token then lands in the user data in plain text, just like the token itself."
+  type        = string
+  default     = ""
+}
+
 variable "token" {
   description = "Installation token from the Zero Networks portal. Set it with TF_VAR_token, never in a tfvars file. It ends up in the user data."
   type        = string

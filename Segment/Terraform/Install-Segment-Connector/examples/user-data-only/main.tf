@@ -10,7 +10,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 5.0, < 6.0"
     }
   }
 }
@@ -41,10 +41,11 @@ data "aws_ami" "ubuntu" {
 module "script" {
   source = "../../modules/segment-connector-script"
 
-  action        = "install"
-  token_source  = "embedded"
-  token         = var.token
-  installer_url = var.installer_url
+  action                     = "install"
+  token_source               = "embedded"
+  token                      = var.token
+  installer_url              = var.installer_url
+  installer_url_token_header = var.installer_url_token_header
 
   allow_create   = var.allow_create
   asset_fqdn     = var.asset_fqdn
