@@ -34,6 +34,8 @@ Every network activity has a source and a destination. A source that Zero Networ
 
 The tool counts a source as unmonitored when its activity record has none of `assetSrc`, `networkProtectionState` or `assetType`. Activities that have no source IP are skipped.
 
+**Server-side filtering.** By default the tool asks the API to leave out activities whose source has a known asset type. It reads the list of types from the API and also always excludes a built-in set, so fewer pages are downloaded. The tool still checks every source itself, so the results are the same. If the list cannot be read, the tool uses the built-in set and prints a warning. To turn the exclusion off, use `--includeKnownSourceTypes`.
+
 ## Requirements
 
 - **Python 3.11 or later.**
@@ -90,6 +92,7 @@ You must provide exactly one of `--dstAssetId` or `--dstGroupId`.
 | `--top <n>` | No | 50 | Number of pairs to print in the console. Use `0` to print all of them. This does not change the files. |
 | `--outputDir <path>` | No | `./reports` | Folder for the CSV and Markdown files. It is created if it does not exist. |
 | `--customHeader '<json>'` | No | - | Extra HTTP headers, as a JSON object, to send with every request. For example, `'{"myheader":"exampleheader"}'`. Values must be strings. |
+| `--includeKnownSourceTypes` | No | Off | Do not exclude known source asset types in the API request. Slower, but returns every activity the destination received. |
 | `--verbose` | No | Off | Show detailed logging, including request URLs and the names (never the values) of custom headers. |
 
 ### Quoting `--customHeader`
@@ -252,7 +255,7 @@ uv run audit_unmonitored_sources.py --dstAssetId <asset-id> \
 | `Continuing WITHOUT excluding group members` | The group's member list could not be read. The report still completes but includes group members as sources. Run again with `--verbose` and review the error. |
 | The group shows as `Group - <id>` with no name | The group name could not be looked up. The audit results are not affected. |
 | The header is reported as not valid JSON | See [Quoting `--customHeader`](#quoting---customheader). |
-| The run is slow | A long window on a busy destination means many pages of activities. Start with a narrow window and widen it if needed. |
+| The run is slow | Known source asset types are excluded by default, so slowness usually comes from a long window on a busy destination, which means many pages of activities. Start with a narrow window and widen it if needed. `--includeKnownSourceTypes` makes runs slower, so leave it off unless you need every activity. |
 
 ## Good to Know
 
