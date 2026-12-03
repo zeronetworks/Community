@@ -40,7 +40,7 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -56,6 +56,10 @@ from tenacity import (
 )
 
 ACTIVITIES_PATH = "/activities/network"
+ACTIVITY_FILTERS_PATH = "/activities/network/filters"
+SRC_ASSET_TYPE_FILTER_ID = "srcAssetType"
+# Built-in source asset types excluded server-side even if the API list cannot be read.
+FALLBACK_KNOWN_SOURCE_TYPES = ("0", "1", "2", "3", "1001", "2001", "2002")
 PAGE_LIMIT = 400
 RETRY_ATTEMPTS = 3
 RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
@@ -374,6 +378,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "turn it off. Passing --excludeDstGroupAsSource with --dstAssetId is an error.",
     )
     parser.add_argument(
+        "--includeKnownSourceTypes",
+        dest="include_known_source_types",
+        action="store_true",
+        default=False,
+        help="Do not exclude known source asset types in the API request. Slower, but "
+        "returns every activity the destination received.",
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -476,25 +488,108 @@ def parse_custom_header(raw: str | None) -> dict[str, str]:
     return dict(parsed)
 
 
-def build_filters(asset_name: str | None = None, group_id: str | None = None) -> list[dict]:
+def _source_types_fallback(reason: str) -> list[str]:
+    """Log the one warning for an unreadable source type list and return the built-in list."""
+    logger.warning(
+        "Could not read the known source asset types from the API (%s). "
+        "Using the built-in list of %d types.",
+        reason,
+        len(FALLBACK_KNOWN_SOURCE_TYPES),
+    )
+    return list(FALLBACK_KNOWN_SOURCE_TYPES)
+
+
+def fetch_known_source_asset_types(client: httpx.Client) -> list[str]:
+    """Return the source asset type ids to exclude server-side.
+
+    Reads the selections of the srcAssetType filter from ACTIVITY_FILTERS_PATH
+    and unions them with FALLBACK_KNOWN_SOURCE_TYPES. Numeric ids come first,
+    sorted numerically; other ids follow in first-seen order.
+
+    This never raises for request or response problems. If the list cannot be
+    read, it logs one warning and returns the built-in list.
+
+    Args:
+        client: the configured HTTP client.
+
+    Returns:
+        De-duplicated source asset type ids, as strings.
+    """
+    try:
+        data = _get(client, ACTIVITY_FILTERS_PATH)
+    except (httpx.HTTPError, ValueError) as exc:
+        if isinstance(exc, httpx.HTTPStatusError):
+            reason = f"HTTP {exc.response.status_code}"
+        else:
+            reason = exc.__class__.__name__
+        return _source_types_fallback(reason)
+
+    if not isinstance(data, dict):
+        return _source_types_fallback("the response is not a JSON object")
+    filters = data.get("filters")
+    if not isinstance(filters, list):
+        return _source_types_fallback("the response has no filters list")
+    entry = next(
+        (f for f in filters if isinstance(f, dict) and f.get("id") == SRC_ASSET_TYPE_FILTER_ID),
+        None,
+    )
+    if entry is None:
+        return _source_types_fallback(f"no {SRC_ASSET_TYPE_FILTER_ID} filter in the response")
+
+    selections = entry.get("selections")
+    api_ids: list[str] = []
+    if isinstance(selections, list):
+        for selection in selections:
+            if isinstance(selection, dict) and selection.get("id") is not None:
+                api_ids.append(str(selection["id"]))
+    if not api_ids:
+        return _source_types_fallback(f"the {SRC_ASSET_TYPE_FILTER_ID} filter has no selections")
+
+    merged = list(dict.fromkeys([*api_ids, *FALLBACK_KNOWN_SOURCE_TYPES]))
+    numeric = sorted((value for value in merged if value.isdecimal()), key=int)
+    other = [value for value in merged if not value.isdecimal()]
+    ordered = numeric + other
+    logger.info("Excluding %d known source asset types in the API request.", len(ordered))
+    return ordered
+
+
+def build_filters(
+    asset_name: str | None = None,
+    group_id: str | None = None,
+    exclude_src_types: Sequence[str] = (),
+) -> list[dict]:
     """Build the server-side _filters list for the activities query.
 
     This is the only place that knows the filter ids. The destination asset
     filter is text-based, so the caller must also re-check dst.assetId
     client-side (see aggregate()).
 
+    When exclude_src_types is non-empty and a destination filter exists, a
+    srcAssetType exclude filter is appended after the destination filter.
+
     Args:
         asset_name: destination asset name or FQDN (for --dstAssetId).
         group_id: destination asset group ID (for --dstGroupId).
+        exclude_src_types: source asset type ids to exclude server-side.
 
     Returns:
         A list of filter objects (empty when no target is given).
     """
     if group_id:
-        return [{"id": "dstAssetsInGroup", "includeValues": [group_id], "excludeValues": []}]
-    if asset_name:
-        return [{"id": "dstAsset", "includeValues": [asset_name], "excludeValues": []}]
-    return []
+        filters = [{"id": "dstAssetsInGroup", "includeValues": [group_id], "excludeValues": []}]
+    elif asset_name:
+        filters = [{"id": "dstAsset", "includeValues": [asset_name], "excludeValues": []}]
+    else:
+        return []
+    if exclude_src_types:
+        filters.append(
+            {
+                "id": SRC_ASSET_TYPE_FILTER_ID,
+                "includeValues": [],
+                "excludeValues": list(exclude_src_types),
+            }
+        )
+    return filters
 
 
 def is_unmonitored(src: dict[str, Any]) -> bool:
@@ -1202,16 +1297,18 @@ def run(args: argparse.Namespace, transport: httpx.BaseTransport | None = None) 
 
     client = build_client(config, custom_headers, transport)
     with client:
+        src_types = [] if args.include_known_source_types else fetch_known_source_asset_types(client)
         if args.dst_asset_id:
             asset_name = resolve_asset_name(client, args.dst_asset_id)
-            filters = build_filters(asset_name=asset_name)
+            filters = build_filters(asset_name=asset_name, exclude_src_types=src_types)
             target_label = f"Asset {args.dst_asset_id} ({asset_name})"
         else:
-            filters = build_filters(group_id=args.dst_group_id)
+            filters = build_filters(group_id=args.dst_group_id, exclude_src_types=src_types)
             target_label = resolve_group_label(client, args.dst_group_id)
 
         if args.verbose:
-            logger.debug("Filters: %s", json.dumps(filters))
+            filter_ids = " + ".join(f["id"] for f in filters) or "none"
+            logger.debug("Filters: %s (%d source types excluded)", filter_ids, len(src_types))
         members: GroupMembers | None = None
         if args.exclude_dst_group_as_source:
             try:
