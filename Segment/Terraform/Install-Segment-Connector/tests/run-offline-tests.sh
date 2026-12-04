@@ -123,8 +123,10 @@ VARIANTS="default|verify_timeout=10
 strict|verify_timeout=10 verify_strict=true
 reinstall|verify_timeout=10 reinstall=true
 download600|verify_timeout=10 download_timeout=600
-enroll_fqdn|verify_timeout=10 allow_create=true asset_fqdn=connector01.example.com
-enroll_static|verify_timeout=10 allow_create=true with_static_ip=true asset_name=edge-01
+enroll_fqdn|verify_timeout=10 allow_create=true use_fqdn=true
+enroll_fqdn_name|verify_timeout=10 allow_create=true use_fqdn=true asset_name=edge-override
+enroll_static|verify_timeout=10 allow_create=true use_static_ip=true
+enroll_static_name|verify_timeout=10 allow_create=true use_static_ip=true asset_name=edge-01
 asset_force|verify_timeout=10 asset_id=0123456789abcdef force=true
 token_file|verify_timeout=10 token_source=file token_file_path=/root/zn-test-token
 url_header|verify_timeout=10 installer_url=https://localhost:8443/installer.zip installer_url_token_header=Authorization

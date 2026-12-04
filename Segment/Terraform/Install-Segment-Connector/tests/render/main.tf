@@ -44,10 +44,10 @@ variable "allow_create" {
   default     = false
 }
 
-variable "asset_fqdn" {
-  description = "FQDN used when the installer creates the portal asset."
-  type        = string
-  default     = ""
+variable "use_fqdn" {
+  description = "Enroll by the host FQDN (needs allow_create; not with use_static_ip)."
+  type        = bool
+  default     = false
 }
 
 variable "asset_name" {
@@ -56,8 +56,8 @@ variable "asset_name" {
   default     = ""
 }
 
-variable "with_static_ip" {
-  description = "Enroll by static IP (needs asset_name and allow_create)."
+variable "use_static_ip" {
+  description = "Enroll by static IP (needs allow_create; not with use_fqdn)."
   type        = bool
   default     = false
 }
@@ -107,9 +107,9 @@ module "script" {
   reinstall                  = var.reinstall
   download_timeout           = var.download_timeout
   allow_create               = var.allow_create
-  asset_fqdn                 = var.asset_fqdn
+  use_fqdn                   = var.use_fqdn
   asset_name                 = var.asset_name
-  with_static_ip             = var.with_static_ip
+  use_static_ip              = var.use_static_ip
   asset_id                   = var.asset_id
   force                      = var.force
   verify_timeout             = var.verify_timeout

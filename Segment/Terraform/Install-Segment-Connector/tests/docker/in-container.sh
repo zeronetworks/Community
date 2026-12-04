@@ -26,12 +26,13 @@ ZIP=$BUILD/segment-connector-linux-installer.zip
 
 # Rendered variants this file expects (rendered by tests/run-offline-tests.sh).
 # default: fresh install, env token. strict: verify_strict. reinstall: reinstall = true.
-# download600: download_timeout = 600. enroll_fqdn / enroll_static / asset_force:
-# enrollment options. token_file: token_source = file.
+# download600: download_timeout = 600. enroll_fqdn / enroll_fqdn_name (use_fqdn, with
+# and without asset_name), enroll_static / enroll_static_name (use_static_ip, with and
+# without asset_name), asset_force: enrollment options. token_file: token_source = file.
 # url_header: installer_url with the token in the Authorization header.
 # url_noheader: installer_url with no token header. url_redirect: installer_url
 # that answers with a 302 (the token header is set).
-VARIANTS="default strict reinstall download600 enroll_fqdn enroll_static asset_force token_file url_header url_noheader url_redirect"
+VARIANTS="default strict reinstall download600 enroll_fqdn enroll_fqdn_name enroll_static enroll_static_name asset_force token_file url_header url_noheader url_redirect"
 
 # Paths the rendered scripts use (the core module defaults).
 IDENTITY=/var/zeronetworks/.zn-internal/identity.json
@@ -44,6 +45,7 @@ TOKEN_FILE=/root/zn-test-token        # written by the token_file checks
 CALLS=/tmp/fake-calls                 # written by the fake installer
 OUT=/tmp/case-output.txt              # stdout and stderr of the last script run
 NOEXT_DIR=/tmp/no-extractor-bin       # a PATH with no unzip and no python
+HOSTNAME_STUB_DIR=/tmp/hostname-stub-bin # a PATH folder with a fake hostname command
 PY_ONLY_DIR=/tmp/python-only-bin     # a PATH with python3 and no curl, wget or unzip
 SPY_DIR=/tmp/curl-spy-bin            # a PATH folder whose curl records its arguments
 CURL_ARGV=/tmp/curl-argv.txt         # the arguments the curl spy recorded
@@ -155,6 +157,17 @@ reset_state() {
 # Output (stdout and stderr together) goes to $OUT. Sets RC to the exit code.
 run_script() {
   bash "$BUILD/$1/$2.sh" >"$OUT" 2>&1
+  RC=$?
+}
+
+# Runs one rendered script with a fake host name. The fake hostname command in
+# HOSTNAME_STUB_DIR answers "hostname -f" with FAKE_FQDN (FAIL makes it exit 1) and a
+# plain "hostname" with FAKE_HOSTNAME. $1 = variant, $2 = FQDN answer, $3 = hostname
+# answer, $4 = install or uninstall (default install).
+# Output goes to $OUT. Sets RC to the exit code.
+run_with_host() {
+  env FAKE_FQDN="$2" FAKE_HOSTNAME="$3" PATH="$HOSTNAME_STUB_DIR:$PATH" \
+    "$BASH_BIN" "$BUILD/$1/${4:-install}.sh" >"$OUT" 2>&1
   RC=$?
 }
 
@@ -273,16 +286,130 @@ check_install_args() {
     args_are "-install -token $TOKEN $2"
 }
 
-# 4. Enrollment options turn into the matching installer arguments.
-case_enrollment_combos() {
-  begin_case "4. Enrollment options become the matching installer arguments"
-  check_install_args enroll_fqdn "-run-as zn-user -allow-create -asset-fqdn connector01.example.com"
+# Runs one enrollment variant with a fake host name and checks the exit code and the
+# installer arguments. $1 = variant, $2 = FQDN answer, $3 = hostname answer,
+# $4 = expected installer arguments after the token.
+check_host_args() {
+  reset_state
+  export FAKE_MODE=connected
+  run_with_host "$1" "$2" "$3"
+  check "[$1 fqdn=$2 host=$3] install script exits 0" [ "$RC" -eq 0 ]
+  check "[$1 fqdn=$2 host=$3] installer arguments are: -install -token <token> $4" \
+    args_are "-install -token $TOKEN $4"
+}
+
+# 4. use_fqdn: hostname -f gives the FQDN, used for -asset-fqdn and (with no asset_name) -name.
+case_enroll_fqdn() {
+  begin_case "4. use_fqdn: hostname -f gives the FQDN for -asset-fqdn and -name"
+  check_host_args enroll_fqdn conn01.example.com conn01 \
+    "-run-as zn-user -allow-create -asset-fqdn conn01.example.com -name conn01.example.com"
+  check "output says the FQDN came from hostname -f" \
+    has_text "$OUT" "using the host FQDN conn01.example.com (from hostname -f)"
   end_case
-  begin_case "4b. Static-IP enrollment with a name"
-  check_install_args enroll_static "-run-as zn-user -allow-create -with-static-ip -name edge-01"
+}
+
+# 4b. A trailing dot on the FQDN is removed before it is used.
+case_enroll_fqdn_trailing_dot() {
+  begin_case "4b. use_fqdn: a trailing dot on the FQDN is removed"
+  check_host_args enroll_fqdn "conn01.example.com." conn01 \
+    "-run-as zn-user -allow-create -asset-fqdn conn01.example.com -name conn01.example.com"
   end_case
-  begin_case "4c. Asset ID with force"
+}
+
+# 4c. hostname -f fails, so the FQDN comes from python (or the kernel name, if python gives
+# the same value by another route). The container has --hostname zn-conn01.zn-test.example.
+case_enroll_fqdn_fallback() {
+  begin_case "4c. use_fqdn: hostname -f fails, the FQDN falls back to python or the kernel name"
+  check_host_args enroll_fqdn FAIL x \
+    "-run-as zn-user -allow-create -asset-fqdn zn-conn01.zn-test.example -name zn-conn01.zn-test.example"
+  check "output names the python or kernel hostname source for the FQDN" \
+    has_regex "$OUT" "using the host FQDN zn-conn01\.zn-test\.example \(from (python socket\.getfqdn\(\)|kernel hostname)\)"
+  end_case
+}
+
+# 4d. asset_name wins over the FQDN as the -name value.
+case_enroll_fqdn_name() {
+  begin_case "4d. use_fqdn with asset_name: -asset-fqdn is the FQDN, -name is asset_name"
+  check_host_args enroll_fqdn_name conn01.example.com conn01 \
+    "-run-as zn-user -allow-create -asset-fqdn conn01.example.com -name edge-override"
+  end_case
+}
+
+# 4e. use_static_ip: the -name value is the short hostname from the hostname command.
+case_enroll_static_hostname() {
+  begin_case "4e. use_static_ip: the hostname command gives -name"
+  check_host_args enroll_static FAIL edge-host-01 \
+    "-run-as zn-user -allow-create -with-static-ip -name edge-host-01"
+  end_case
+}
+
+# 4f. The hostname command is empty, so the kernel host name is used for -name.
+case_enroll_static_kernel() {
+  begin_case "4f. use_static_ip: an empty hostname command falls back to the kernel host name"
+  check_host_args enroll_static FAIL "" \
+    "-run-as zn-user -allow-create -with-static-ip -name zn-conn01.zn-test.example"
+  end_case
+}
+
+# 4g. use_static_ip with asset_name: asset_name wins for -name.
+case_enroll_static_name() {
+  begin_case "4g. use_static_ip with asset_name: -name is asset_name"
+  check_host_args enroll_static_name FAIL not-used \
+    "-run-as zn-user -allow-create -with-static-ip -name edge-01"
+  end_case
+}
+
+# 4h. Asset ID with force.
+case_asset_force() {
+  begin_case "4h. Asset ID with force"
   check_install_args asset_force "-run-as zn-user -force -assetId 0123456789abcdef"
+  end_case
+}
+
+# 4i. A FQDN that is not usable stops the install before the token is read or anything is
+# downloaded. The FQDN is checked at run time, so the rendered script is the same for all.
+case_enroll_invalid_fqdn() {
+  begin_case "4i. use_fqdn with an unusable FQDN: exit 1, no installer call, nothing downloaded"
+  local bad
+  for bad in edge01 10.0.0.5 localhost.localdomain; do
+    reset_state
+    export FAKE_MODE=connected
+    run_with_host enroll_fqdn "$bad" x
+    check "[$bad] install script exits 1" [ "$RC" -eq 1 ]
+    check "[$bad] installer was not called" [ "$(calls_count)" -eq 0 ]
+    check "[$bad] output says there is no usable FQDN" has_text "$OUT" "no usable FQDN"
+    check "[$bad] output names use_static_ip" has_text "$OUT" "use_static_ip"
+    check "[$bad] result reports state=failed" has_text "$OUT" "state=failed"
+    check "[$bad] identity file was not written" is_absent "$IDENTITY"
+    check "[$bad] installer was not extracted" is_absent "$STAGING/segment-connector-linux-installer"
+  done
+  end_case
+}
+
+# 4j. An installed connector is skipped before the FQDN lookup, so a bad FQDN does not matter.
+case_enroll_installed_skip() {
+  begin_case "4j. use_fqdn on an installed connector: skip before the FQDN lookup, exit 0"
+  reset_state
+  make_identity
+  export FAKE_MODE=connected
+  run_with_host enroll_fqdn edge01 x
+  check "install script exits 0" [ "$RC" -eq 0 ]
+  check "the output says the install was skipped" has_regex "$OUT" "skipping the install"
+  check "installer was not called" [ "$(calls_count)" -eq 0 ]
+  end_case
+}
+
+# 4k. Uninstall never runs the FQDN lookup, so a bad FQDN does not matter there either.
+case_enroll_uninstall_no_lookup() {
+  begin_case "4k. uninstall with use_fqdn and a bad FQDN: exit 0, no FQDN lookup"
+  reset_state
+  export FAKE_MODE=connected
+  run_script default install
+  check "setup install exits 0" [ "$RC" -eq 0 ]
+  run_with_host enroll_fqdn edge01 x uninstall
+  check "uninstall script exits 0" [ "$RC" -eq 0 ]
+  check "installer arguments are: -uninstall -token <token>" args_are "-uninstall -token $TOKEN"
+  check "output has no FQDN lookup line" lacks_text "$OUT" "using the host FQDN"
   end_case
 }
 
@@ -399,6 +526,21 @@ case_no_extractor() {
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
+# Writes the fake hostname command used by run_with_host into HOSTNAME_STUB_DIR.
+make_hostname_stub() {
+  rm -rf "$HOSTNAME_STUB_DIR"
+  mkdir -p "$HOSTNAME_STUB_DIR"
+  cat >"$HOSTNAME_STUB_DIR/hostname" <<'STUBEOF'
+#!/bin/sh
+case "${1:-}" in
+  -f|--fqdn|--long) [ "${FAKE_FQDN:-FAIL}" = "FAIL" ] && exit 1; printf '%s\n' "$FAKE_FQDN" ;;
+  "") printf '%s\n' "${FAKE_HOSTNAME:-}" ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod 755 "$HOSTNAME_STUB_DIR/hostname"
+}
 
 # Makes a PATH folder with python3 but no curl, no wget and no unzip, so the
 # installer_url download and the extraction both have to use python.
@@ -692,6 +834,7 @@ main() {
   export ZN_SEGMENT_CONNECTOR_INSTALLER_ZIP=$ZIP
   export ZN_SEGMENT_CONNECTOR_TOKEN_B64=$TOKEN_B64
   make_no_extractor_dir
+  make_hostname_stub
 
   # The installer_url checks need the local HTTPS server. The scripts trust its certificate
   # through CURL_CA_BUNDLE (curl) and SSL_CERT_FILE (python).
@@ -710,7 +853,17 @@ main() {
   case_fresh_install
   case_skip_when_installed
   case_reinstall
-  case_enrollment_combos
+  case_enroll_fqdn
+  case_enroll_fqdn_trailing_dot
+  case_enroll_fqdn_fallback
+  case_enroll_fqdn_name
+  case_enroll_static_hostname
+  case_enroll_static_kernel
+  case_enroll_static_name
+  case_asset_force
+  case_enroll_invalid_fqdn
+  case_enroll_installed_skip
+  case_enroll_uninstall_no_lookup
   case_download_timeout
   case_installer_failure
   case_token_file
@@ -727,7 +880,7 @@ main() {
   case_url_python_only
 
   stop_server
-  rm -rf "$NOEXT_DIR" "$PY_ONLY_DIR" "$SPY_DIR"
+  rm -rf "$NOEXT_DIR" "$PY_ONLY_DIR" "$SPY_DIR" "$HOSTNAME_STUB_DIR"
   rm -f "$CERT_FILE" "$KEY_FILE" "$SERVER_PY" "$SERVER_LOG" "$SERVER_ERR" "$CURL_ARGV"
   unset CURL_CA_BUNDLE SSL_CERT_FILE
   reset_state

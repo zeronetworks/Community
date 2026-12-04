@@ -19,6 +19,12 @@ run "default_args" {
     error_message = "Default install_args should be [-run-as, zn-user]."
   }
 
+  # With no enrollment options the script runs with enrollment mode none.
+  assert {
+    condition     = strcontains(output.install_script, "ENROLL_MODE='none'")
+    error_message = "With no enrollment options, the install script should set ENROLL_MODE='none'."
+  }
+
   # user_data is the same text as the install script.
   assert {
     condition     = output.user_data == output.install_script
@@ -89,6 +95,11 @@ run "enroll_allow_create_only" {
     condition     = output.install_args == ["-run-as", "zn-user", "-allow-create"]
     error_message = "allow_create alone should add -allow-create."
   }
+
+  assert {
+    condition     = strcontains(output.install_script, "ENROLL_MODE='create'")
+    error_message = "allow_create alone should set ENROLL_MODE='create'."
+  }
 }
 
 run "enroll_fqdn" {
@@ -96,12 +107,17 @@ run "enroll_fqdn" {
 
   variables {
     allow_create = true
-    asset_fqdn   = "connector01.example.com"
+    use_fqdn     = true
   }
 
   assert {
-    condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-asset-fqdn", "connector01.example.com"]
-    error_message = "allow_create with asset_fqdn should add -asset-fqdn with the name."
+    condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-asset-fqdn", "<host-fqdn>", "-name", "<host-fqdn>"]
+    error_message = "use_fqdn should add -asset-fqdn <host-fqdn> and, with no asset_name, -name <host-fqdn>."
+  }
+
+  assert {
+    condition     = strcontains(output.install_script, "ENROLL_MODE='fqdn'")
+    error_message = "use_fqdn should set ENROLL_MODE='fqdn'."
   }
 }
 
@@ -117,20 +133,44 @@ run "enroll_name" {
     condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-name", "connector-01"]
     error_message = "allow_create with asset_name should add -name."
   }
+
+  assert {
+    condition     = strcontains(output.install_script, "ASSET_NAME='connector-01'") && strcontains(output.install_script, "ENROLL_MODE='create'")
+    error_message = "asset_name should be set as ASSET_NAME and the mode should be create."
+  }
 }
 
 run "enroll_static_ip" {
   command = plan
 
   variables {
-    allow_create   = true
-    with_static_ip = true
-    asset_name     = "connector-02"
+    allow_create  = true
+    use_static_ip = true
+  }
+
+  assert {
+    condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-with-static-ip", "-name", "<host-hostname>"]
+    error_message = "use_static_ip should add -with-static-ip and, with no asset_name, -name <host-hostname>."
+  }
+
+  assert {
+    condition     = strcontains(output.install_script, "ENROLL_MODE='static_ip'")
+    error_message = "use_static_ip should set ENROLL_MODE='static_ip'."
+  }
+}
+
+run "enroll_static_ip_and_name" {
+  command = plan
+
+  variables {
+    allow_create  = true
+    use_static_ip = true
+    asset_name    = "connector-02"
   }
 
   assert {
     condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-with-static-ip", "-name", "connector-02"]
-    error_message = "with_static_ip should add -with-static-ip (and -name), not -asset-fqdn."
+    error_message = "use_static_ip with asset_name should add -with-static-ip and -name connector-02."
   }
 }
 
@@ -139,13 +179,28 @@ run "enroll_fqdn_and_name" {
 
   variables {
     allow_create = true
-    asset_fqdn   = "connector03.example.com"
+    use_fqdn     = true
     asset_name   = "connector-03"
   }
 
   assert {
-    condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-asset-fqdn", "connector03.example.com", "-name", "connector-03"]
-    error_message = "asset_fqdn and asset_name should both be passed, in that order."
+    condition     = output.install_args == ["-run-as", "zn-user", "-allow-create", "-asset-fqdn", "<host-fqdn>", "-name", "connector-03"]
+    error_message = "use_fqdn and asset_name should pass -asset-fqdn <host-fqdn> and -name connector-03, in that order."
+  }
+}
+
+run "enroll_resolution_rendered" {
+  command = plan
+
+  variables {
+    allow_create = true
+    use_fqdn     = true
+  }
+
+  # The run-time FQDN lookup is written into the script, not decided at plan time.
+  assert {
+    condition     = strcontains(output.install_script, "build_enroll_args") && strcontains(output.install_script, "hostname -f") && strcontains(output.install_script, "is_valid_fqdn")
+    error_message = "With use_fqdn, the install script should contain the run-time FQDN resolution (build_enroll_args, hostname -f, is_valid_fqdn)."
   }
 }
 
@@ -326,6 +381,11 @@ run "single_quote_in_argument_is_escaped" {
     condition     = strcontains(output.install_script, "'O'\\''Brien'")
     error_message = "A single quote in an installer argument should be written as '\\''."
   }
+
+  assert {
+    condition     = contains(output.install_args, "O'Brien")
+    error_message = "install_args should keep the name O'Brien unchanged."
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -485,35 +545,13 @@ run "rejects_bad_run_as" {
   expect_failures = [var.run_as]
 }
 
-run "rejects_fqdn_that_is_an_ip" {
-  command = plan
-
-  variables {
-    allow_create = true
-    asset_fqdn   = "10.0.0.5"
-  }
-
-  expect_failures = [var.asset_fqdn]
-}
-
-run "rejects_fqdn_without_dot" {
-  command = plan
-
-  variables {
-    allow_create = true
-    asset_fqdn   = "connector01"
-  }
-
-  expect_failures = [var.asset_fqdn]
-}
-
 # Combination checks: the output precondition rejects the set of values.
 
-run "rejects_fqdn_without_allow_create" {
+run "rejects_use_fqdn_without_allow_create" {
   command = plan
 
   variables {
-    asset_fqdn = "connector01.example.com"
+    use_fqdn = true
   }
 
   expect_failures = [output.install_script]
@@ -533,32 +571,30 @@ run "rejects_static_ip_without_allow_create" {
   command = plan
 
   variables {
-    with_static_ip = true
-    asset_name     = "connector-02"
+    use_static_ip = true
   }
 
   expect_failures = [output.install_script]
 }
 
-run "rejects_static_ip_with_fqdn" {
+run "rejects_use_fqdn_with_use_static_ip" {
   command = plan
 
   variables {
-    allow_create   = true
-    with_static_ip = true
-    asset_name     = "connector-02"
-    asset_fqdn     = "connector02.example.com"
+    allow_create  = true
+    use_fqdn      = true
+    use_static_ip = true
   }
 
   expect_failures = [output.install_script]
 }
 
-run "rejects_static_ip_without_name" {
+run "rejects_use_fqdn_and_use_static_ip_without_allow_create" {
   command = plan
 
   variables {
-    allow_create   = true
-    with_static_ip = true
+    use_fqdn      = true
+    use_static_ip = true
   }
 
   expect_failures = [output.install_script]
@@ -583,6 +619,24 @@ run "rejects_embedded_without_token" {
   }
 
   expect_failures = [output.install_script]
+}
+
+# ---------------------------------------------------------------------------
+# Uninstall never enrolls
+# ---------------------------------------------------------------------------
+
+run "uninstall_never_enrolls" {
+  command = plan
+
+  variables {
+    allow_create = true
+    use_fqdn     = true
+  }
+
+  assert {
+    condition     = strcontains(output.uninstall_script, "ENROLL_MODE='none'")
+    error_message = "The uninstall script should set ENROLL_MODE='none', even when enrollment options are set."
+  }
 }
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,9 @@
 #      installer and the connector-log fixtures). The zip is never committed.
 #   2. Starts one container for each Linux image below. Each container gets the
 #      project read-only at /repo and runs tests/docker/in-container.sh.
+#      Each container has the hostname zn-conn01.zn-test.example, so the host FQDN
+#      and hostname resolution in the install script is exercised (the FQDN
+#      lookup, the python and kernel fallbacks, and the static-IP hostname).
 #
 # The rendered install scripts must already exist in tests/build/<variant>/.
 # tests/run-offline-tests.sh makes them, then calls this file.
@@ -96,7 +99,7 @@ FAILED=0
 for image in $IMAGES; do
   echo
   echo "== $image"
-  if docker run --rm -v "$ROOT:/repo:ro" "$image" bash /repo/tests/docker/in-container.sh; then
+  if docker run --rm --hostname zn-conn01.zn-test.example -v "$ROOT:/repo:ro" "$image" bash /repo/tests/docker/in-container.sh; then
     RESULTS="$RESULTS
 PASS  $image"
   else
