@@ -23,27 +23,30 @@ locals {
     "export ${name}='${replace(local.env[name], "'", "'\\''")}'"
   ]
 
-  # Arguments for the install run. The installer always gets -run-as.
-  # Enrollment flags are only added when allow_create is true.
-  enroll_args = var.allow_create ? concat(
-    ["-allow-create"],
-    var.with_static_ip ? ["-with-static-ip"] : (var.asset_fqdn == "" ? [] : ["-asset-fqdn", var.asset_fqdn]),
-    var.asset_name == "" ? [] : ["-name", var.asset_name],
-  ) : []
+  # How a new asset is enrolled. The host's FQDN and hostname are only known on the host,
+  # so the script finds them at run time and builds the enrollment flags itself.
+  enroll_mode = !var.allow_create ? "none" : (var.use_fqdn ? "fqdn" : (var.use_static_ip ? "static_ip" : "create"))
 
-  install_args = concat(
+  # Fixed installer arguments, written into the script as single-quoted words.
+  static_install_args = concat(
     ["-run-as", var.run_as],
     var.force ? ["-force"] : [],
     var.asset_id == "" ? [] : ["-assetId", var.asset_id],
-    local.enroll_args,
   )
 
-  # Arguments for the uninstall run. Only -force is used.
-  uninstall_args = var.force ? ["-force"] : []
+  # The enrollment flags as shown in the install_args output. Run-time values are placeholders.
+  enroll_name_display = var.asset_name != "" ? var.asset_name : (var.use_fqdn ? "<host-fqdn>" : (var.use_static_ip ? "<host-hostname>" : ""))
+  enroll_args_display = var.allow_create ? concat(
+    ["-allow-create"],
+    var.use_fqdn ? ["-asset-fqdn", "<host-fqdn>"] : (var.use_static_ip ? ["-with-static-ip"] : []),
+    local.enroll_name_display == "" ? [] : ["-name", local.enroll_name_display],
+  ) : []
 
-  # Wrap each argument in single quotes so the shell reads it as one word.
-  q_install_args   = [for arg in local.install_args : "'${replace(arg, "'", "'\\''")}'"]
+  install_args     = concat(local.static_install_args, local.enroll_args_display)
+  uninstall_args   = var.force ? ["-force"] : []
+  q_install_args   = [for arg in local.static_install_args : "'${replace(arg, "'", "'\\''")}'"]
   q_uninstall_args = [for arg in local.uninstall_args : "'${replace(arg, "'", "'\\''")}'"]
+  asset_name_q     = replace(var.asset_name, "'", "'\\''")
 
   # The token is only put into the script when token_source is "embedded".
   # The uninstall script never gets the token.
@@ -71,6 +74,8 @@ locals {
     verify_timeout     = var.verify_timeout
     verify_strict      = tostring(var.verify_strict)
     log_file           = var.log_file
+    enroll_mode        = local.enroll_mode
+    asset_name_q       = local.asset_name_q
   }
 
   # The full install script. It holds the token only when token_source is "embedded".
@@ -80,6 +85,6 @@ locals {
 
   # The full uninstall script. It never holds the token.
   uninstall_script = templatefile("${path.module}/templates/segment-connector.sh.tftpl",
-    merge(local.common_vars, { action = "uninstall", token_b64 = "" })
+    merge(local.common_vars, { action = "uninstall", token_b64 = "", enroll_mode = "none", asset_name_q = "" })
   )
 }

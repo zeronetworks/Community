@@ -14,9 +14,10 @@ installer_url = "https://example-bucket.s3.amazonaws.com/segment-connector-linux
 installer_url_token_header = ""
 
 # Enrollment. A new instance is not in the portal yet.
-allow_create   = true
-asset_fqdn     = ""
-asset_name     = "connector-userdata-test"
-with_static_ip = false
+# use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
+allow_create  = true
+use_fqdn      = false
+asset_name    = "connector-userdata-test"
+use_static_ip = false
 
 run_as = "zn-user"

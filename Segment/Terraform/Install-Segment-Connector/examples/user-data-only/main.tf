@@ -47,11 +47,11 @@ module "script" {
   installer_url              = var.installer_url
   installer_url_token_header = var.installer_url_token_header
 
-  allow_create   = var.allow_create
-  asset_fqdn     = var.asset_fqdn
-  asset_name     = var.asset_name
-  with_static_ip = var.with_static_ip
-  run_as         = var.run_as
+  allow_create  = var.allow_create
+  use_fqdn      = var.use_fqdn
+  asset_name    = var.asset_name
+  use_static_ip = var.use_static_ip
+  run_as        = var.run_as
 }
 
 # The test instance. Cloud-init runs the script once, at first boot.

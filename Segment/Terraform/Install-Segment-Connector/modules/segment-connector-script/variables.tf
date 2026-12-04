@@ -170,25 +170,8 @@ variable "asset_id" {
   default     = ""
 }
 
-variable "asset_fqdn" {
-  description = <<-EOT
-    Fully qualified name for a NEW portal asset (passed as -asset-fqdn). Needs allow_create = true.
-    Must contain a dot. IP addresses are not accepted. Cannot be used with with_static_ip.
-  EOT
-  type        = string
-  default     = ""
-
-  validation {
-    condition = var.asset_fqdn == "" || (
-      can(regex("^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$", var.asset_fqdn)) &&
-      !can(regex("^[0-9.]+$", var.asset_fqdn))
-    )
-    error_message = "asset_fqdn must be a name with a dot, like connector01.example.com. IP addresses are not accepted."
-  }
-}
-
 variable "asset_name" {
-  description = "Display name for a NEW portal asset (passed as -name). Needs allow_create = true. Required when with_static_ip is true."
+  description = "Optional display name for a NEW portal asset (passed as -name). Needs allow_create = true. When empty, use_fqdn uses the host FQDN and use_static_ip uses the host's hostname."
   type        = string
   default     = ""
 }
@@ -199,8 +182,20 @@ variable "allow_create" {
   default     = false
 }
 
-variable "with_static_ip" {
-  description = "Enroll the new asset by static IP instead of FQDN (passes -with-static-ip). Needs allow_create = true and asset_name. Cannot be combined with asset_fqdn."
+variable "use_fqdn" {
+  description = <<-EOT
+    Enroll the new asset by this host's own FQDN. The script finds the FQDN on the host at run time
+    (hostname -f, then python socket.getfqdn(), then the kernel hostname) and passes
+    -asset-fqdn <fqdn> -name <fqdn> (asset_name, when set, replaces the -name value).
+    The FQDN must contain a dot and cannot be an IP address or localhost; otherwise the script stops
+    before the installer runs. Needs allow_create = true. Cannot be combined with use_static_ip.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "use_static_ip" {
+  description = "Enroll the new asset by static IP (passes -with-static-ip). The asset name is the host's hostname as configured on the host, found at run time (asset_name, when set, replaces it). Needs allow_create = true. Cannot be combined with use_fqdn."
   type        = bool
   default     = false
 }

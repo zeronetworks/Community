@@ -190,14 +190,8 @@ variable "asset_id" {
   default     = ""
 }
 
-variable "asset_fqdn" {
-  description = "Fully qualified name for a new asset. Needs allow_create = true."
-  type        = string
-  default     = ""
-}
-
 variable "asset_name" {
-  description = "Name for a new asset. Needs allow_create = true."
+  description = "Optional override for the new asset's display name. Needs allow_create."
   type        = string
   default     = ""
 }
@@ -208,8 +202,14 @@ variable "allow_create" {
   default     = false
 }
 
-variable "with_static_ip" {
-  description = "Create the asset with a static IP. Needs allow_create = true and asset_name set."
+variable "use_fqdn" {
+  description = "Enroll the new asset by the VM's own FQDN, found on the VM at run time. Needs allow_create. See the segment-connector-script module."
+  type        = bool
+  default     = false
+}
+
+variable "use_static_ip" {
+  description = "Enroll the new asset by static IP, named after the VM's hostname as configured on the VM. Needs allow_create. See the segment-connector-script module."
   type        = bool
   default     = false
 }

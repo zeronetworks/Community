@@ -10,22 +10,16 @@ output "install_script" {
   value       = local.install_script
   sensitive   = true
 
-  # Enrollment options (FQDN, name, static IP) are only for hosts not yet in the portal.
+  # Enrollment options (FQDN, static IP, name) are only for hosts not yet in the portal.
   precondition {
-    condition     = !(var.asset_fqdn != "" || var.asset_name != "" || var.with_static_ip) || var.allow_create
-    error_message = "asset_fqdn, asset_name and with_static_ip need allow_create = true. Enrollment options are only for hosts not yet in the portal."
+    condition     = !(var.use_fqdn || var.use_static_ip || var.asset_name != "") || var.allow_create
+    error_message = "use_fqdn, use_static_ip and asset_name need allow_create = true. Enrollment options are only for hosts not yet in the portal."
   }
 
-  # A static IP enrollment cannot also use an FQDN.
+  # The FQDN and static IP enrollments cannot be combined.
   precondition {
-    condition     = !(var.with_static_ip && var.asset_fqdn != "")
-    error_message = "with_static_ip cannot be combined with asset_fqdn. Use one or the other."
-  }
-
-  # A static IP enrollment needs a display name.
-  precondition {
-    condition     = !(var.with_static_ip && var.asset_name == "")
-    error_message = "with_static_ip needs asset_name (the display name for the new asset)."
+    condition     = !(var.use_fqdn && var.use_static_ip)
+    error_message = "use_fqdn and use_static_ip cannot both be true. Use one or the other."
   }
 
   # The Key Vault source needs both the vault name and the secret name.
@@ -59,7 +53,7 @@ output "user_data" {
 }
 
 output "install_args" {
-  description = "The arguments passed to the installer on install, before quoting. Never contains the token."
+  description = "The arguments passed to the installer on install, before quoting. Values found on the host at run time are shown as <host-fqdn> and <host-hostname>. Never contains the token."
   value       = local.install_args
 }
 

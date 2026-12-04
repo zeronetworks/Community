@@ -59,20 +59,20 @@ variable "allow_create" {
   default     = false
 }
 
-variable "asset_fqdn" {
-  description = "FQDN for a new asset. Needs allow_create. Empty lets the portal choose."
-  type        = string
-  default     = ""
-}
-
 variable "asset_name" {
-  description = "Display name for a new asset. Needs allow_create."
+  description = "Optional display name override for the new asset. Needs allow_create."
   type        = string
   default     = ""
 }
 
-variable "with_static_ip" {
-  description = "Enroll with the source IP the portal sees. Needs allow_create and asset_name."
+variable "use_fqdn" {
+  description = "Enroll by the VM's own FQDN, found on the VM (hostname -f). Needs allow_create."
+  type        = bool
+  default     = false
+}
+
+variable "use_static_ip" {
+  description = "Enroll by static IP; the asset name is the VM's hostname. Needs allow_create."
   type        = bool
   default     = false
 }

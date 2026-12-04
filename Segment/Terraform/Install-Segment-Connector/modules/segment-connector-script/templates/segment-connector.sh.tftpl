@@ -41,6 +41,12 @@ VERIFY_TIMEOUT='${verify_timeout}'
 VERIFY_STRICT='${verify_strict}'
 LOG_FILE='${log_file}'
 
+# How a new portal asset is enrolled: none, create, fqdn (the host's own FQDN) or static_ip.
+# The host's FQDN or hostname is looked up on the host when the script runs.
+ENROLL_MODE='${enroll_mode}'
+# Optional display name for the new asset. An empty value means use the derived name.
+ASSET_NAME='${asset_name_q}'
+
 # The embedded token (base64) is only written into the script when token_source is embedded.
 EMBEDDED_TOKEN_B64=""
 %{ if token_source == "embedded" ~}
@@ -74,6 +80,10 @@ TOKEN=""
 SINCE=""
 ZIP_FILE=""
 ZIP_DOWNLOADED="false"
+ENROLL_ARGS=()
+HOST_FQDN=""
+HOST_NAME=""
+HOST_SOURCE=""
 
 # ---------------------------------------------------------------------------
 # Helper functions
@@ -307,6 +317,131 @@ read_token() {
   [ -n "$TOKEN" ] || fail "No enrollment token was found (token_source is $TOKEN_SOURCE)."
 }
 
+# Checks that a name can be used as an FQDN: letters, digits and hyphens with at least one dot,
+# not an IP address, and not localhost (any case). $1 = name. Returns 0 when it is usable.
+is_valid_fqdn() {
+  local name="$1" lower="" re_name="" re_ip=""
+  re_name='^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$'
+  re_ip='^[0-9.]+$'
+  lower="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
+    localhost|localhost.*|*.localdomain) return 1 ;;
+  esac
+  if [[ "$name" =~ $re_ip ]]; then
+    return 1
+  fi
+  [[ "$name" =~ $re_name ]]
+}
+
+# Runs a command with a 15 second limit when the timeout command exists. $@ = the command.
+with_timeout() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 15 "$@"
+  else
+    "$@"
+  fi
+}
+
+# Removes spaces, tabs, carriage returns, line breaks and one trailing dot. $1 = name.
+clean_name() {
+  printf '%s' "$1" | tr -d ' \t\r\n' | sed 's/\.$//'
+}
+
+# Finds this host's FQDN and sets HOST_FQDN and HOST_SOURCE. The sources are tried in order:
+# hostname -f, python socket.getfqdn(), the kernel hostname, then uname -n. The first one that
+# gives a non-empty answer is used, even when it is not valid. Returns 0 when the FQDN is usable.
+resolve_host_fqdn() {
+  HOST_FQDN=""
+  HOST_SOURCE=""
+  if command -v hostname >/dev/null 2>&1; then
+    HOST_SOURCE="hostname -f"
+    HOST_FQDN="$(clean_name "$(with_timeout hostname -f 2>/dev/null || true)")"
+  fi
+  if [ -z "$HOST_FQDN" ] && [ -n "$PY" ]; then
+    HOST_SOURCE="python socket.getfqdn()"
+    HOST_FQDN="$(clean_name "$(with_timeout "$PY" -I -c 'import socket; print(socket.getfqdn())' 2>/dev/null || true)")"
+  fi
+  if [ -z "$HOST_FQDN" ]; then
+    HOST_SOURCE="kernel hostname"
+    HOST_FQDN="$(clean_name "$(cat /proc/sys/kernel/hostname 2>/dev/null || true)")"
+  fi
+  if [ -z "$HOST_FQDN" ]; then
+    HOST_SOURCE="uname -n"
+    HOST_FQDN="$(clean_name "$(uname -n 2>/dev/null || true)")"
+  fi
+  is_valid_fqdn "$HOST_FQDN"
+}
+
+# Finds this host's name (for static IP enrollment) and sets HOST_NAME and HOST_SOURCE.
+# The sources are tried in order: hostname, the kernel hostname, then uname -n.
+# Returns 0 when the name is usable (not empty, localhost or (none)).
+resolve_host_name() {
+  local lower=""
+  HOST_NAME=""
+  HOST_SOURCE=""
+  if command -v hostname >/dev/null 2>&1; then
+    HOST_SOURCE="hostname"
+    HOST_NAME="$(clean_name "$(hostname 2>/dev/null || true)")"
+  fi
+  if [ -z "$HOST_NAME" ]; then
+    HOST_SOURCE="kernel hostname"
+    HOST_NAME="$(clean_name "$(cat /proc/sys/kernel/hostname 2>/dev/null || true)")"
+  fi
+  if [ -z "$HOST_NAME" ]; then
+    HOST_SOURCE="uname -n"
+    HOST_NAME="$(clean_name "$(uname -n 2>/dev/null || true)")"
+  fi
+  lower="$(printf '%s' "$HOST_NAME" | tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
+    ""|localhost|localhost.localdomain|"(none)") return 1 ;;
+  esac
+  return 0
+}
+
+# Builds ENROLL_ARGS (the enrollment flags for the installer) from ENROLL_MODE, the asset name
+# and the host's own FQDN or hostname. Stops the script when the host cannot give the name needed.
+build_enroll_args() {
+  local name=""
+  ENROLL_ARGS=()
+  case "$ENROLL_MODE" in
+    none)
+      return 0
+      ;;
+    create)
+      ENROLL_ARGS=(-allow-create)
+      ;;
+    fqdn)
+      if ! resolve_host_fqdn; then
+        fail "use_fqdn is true, but this host has no usable FQDN ($HOST_SOURCE gave '$HOST_FQDN'). The FQDN must contain a dot and cannot be an IP address or localhost. Give the host a domain name (for example hostnamectl set-hostname connector01.example.com, or a matching /etc/hosts or DNS entry), or use use_static_ip = true instead."
+      fi
+      log "Enrollment: using the host FQDN $HOST_FQDN (from $HOST_SOURCE)."
+      ENROLL_ARGS=(-allow-create -asset-fqdn "$HOST_FQDN")
+      name="$HOST_FQDN"
+      ;;
+    static_ip)
+      ENROLL_ARGS=(-allow-create -with-static-ip)
+      if [ -z "$ASSET_NAME" ]; then
+        if ! resolve_host_name; then
+          fail "use_static_ip is true, but this host has no usable hostname (got '$HOST_NAME'). Set a hostname on the host, or set asset_name."
+        fi
+        log "Enrollment: using the host name $HOST_NAME (from $HOST_SOURCE)."
+        name="$HOST_NAME"
+      fi
+      ;;
+    *)
+      fail "internal error: unknown enroll_mode '$ENROLL_MODE'."
+      ;;
+  esac
+  # The asset_name setting, when set, replaces the derived name.
+  if [ -n "$ASSET_NAME" ]; then
+    name="$ASSET_NAME"
+  fi
+  if [ -n "$name" ]; then
+    ENROLL_ARGS+=(-name "$name")
+  fi
+  log "Enrollment flags: $${ENROLL_ARGS[*]}"
+}
+
 # Prints a hint line when the lowercase text contains the phrase.
 # Hints are added to HINTS. $1 = lowercase text, $2 = phrase, $3 = hint text.
 hint_if() {
@@ -346,10 +481,10 @@ $tail_text"
   hint_if "$text" "mismatching assetid" "The host already has a different asset ID. Remove asset_id, or set force = true to overwrite it."
   hint_if "$text" "couldn't find asset" "The host is not registered in the portal. Set allow_create = true to create it, or set asset_id."
   hint_if "$text" "asset not found or couldn't be created" "The host is not registered in the portal. Set allow_create = true to create it, or set asset_id."
-  hint_if "$text" "no trusted fqdn available" "The portal could not determine an FQDN for this host. Set asset_fqdn, or use with_static_ip = true together with asset_name."
+  hint_if "$text" "no trusted fqdn available" "The portal could not determine an FQDN for this host. Set use_fqdn = true (the host needs a domain name), or use_static_ip = true."
   hint_if "$text" "found more than one asset" "More than one portal asset matches this host. Set asset_id."
-  hint_if "$text" "provided fqdn is invalid" "asset_fqdn is not a valid FQDN (it needs a dot and cannot be an IP address)."
-  hint_if "$text" "requires --name" "Static-IP enrollment needs a display name. Set asset_name."
+  hint_if "$text" "provided fqdn is invalid" "The FQDN found on this host is not valid (it needs a dot and cannot be an IP address). Check hostname -f on the host, or use use_static_ip = true."
+  hint_if "$text" "requires --name" "Static-IP enrollment needs a display name. Set a hostname on the host, or set asset_name."
   hint_if "$text" "an ot asset" "The Segment Connector cannot be installed on an OT asset."
   hint_if "$text" "asset is inactive" "The asset is inactive in the portal. Check its state there."
   hint_if "$text" "chassis/os/kernel information is not valid" "The portal rejected this host's hardware/OS information; confirm the platform is supported (see Supported platforms in the README)."
@@ -383,7 +518,7 @@ run_installer() {
   # The token is passed as an argument, which is how the installer takes it.
   if [ "$ACTION" = "install" ]; then
     (
-      cd "$(dirname "$BIN")" && "$BIN" -install -token "$TOKEN" %{ for a in q_install_args ~}${a} %{ endfor ~}
+      cd "$(dirname "$BIN")" && "$BIN" -install -token "$TOKEN" %{ for a in q_install_args ~}${a} %{ endfor ~}$${ENROLL_ARGS[@]+"$${ENROLL_ARGS[@]}"}
     ) >"$out_file" 2>&1
   else
     (
@@ -645,6 +780,13 @@ fi
 # Step: warning-only checks, only for install.
 if [ "$ACTION" = "install" ]; then
   probe_runtime_prerequisites
+fi
+
+# Step: work out the enrollment flags from this host's FQDN or hostname. This runs before the
+# token is read and before any download, so a host with no usable name stops early. The
+# "already installed -> skip" path above never gets here. Uninstall never resolves anything.
+if [ "$ACTION" = "install" ]; then
+  build_enroll_args
 fi
 
 # Step: read the token once, before the installer package is fetched. The token is needed

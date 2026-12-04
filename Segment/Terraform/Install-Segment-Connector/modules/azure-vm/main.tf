@@ -102,12 +102,12 @@ module "script" {
   # Any non-empty reinstall_trigger forces the install to run again.
   reinstall = var.reinstall_trigger != ""
 
-  asset_id       = var.asset_id
-  asset_fqdn     = var.asset_fqdn
-  asset_name     = var.asset_name
-  allow_create   = var.allow_create
-  with_static_ip = var.with_static_ip
-  installer_env  = var.installer_env
+  asset_id      = var.asset_id
+  asset_name    = var.asset_name
+  allow_create  = var.allow_create
+  use_fqdn      = var.use_fqdn
+  use_static_ip = var.use_static_ip
+  installer_env = var.installer_env
 
   download_timeout = var.download_timeout
   trace            = var.trace

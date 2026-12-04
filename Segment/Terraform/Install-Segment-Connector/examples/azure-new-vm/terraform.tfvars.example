@@ -28,10 +28,11 @@ storage_container_name = "segment-connector"
 # installer_url_token_header = "Authorization"
 
 # Enrollment. A new VM is not in the portal yet.
-allow_create   = true
-asset_fqdn     = ""
-asset_name     = "connector-test-01"
-with_static_ip = false
+# use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
+allow_create  = true
+use_fqdn      = false
+asset_name    = "connector-test-01"
+use_static_ip = false
 
 # Other options.
 run_as            = "zn-user"

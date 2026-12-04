@@ -186,19 +186,8 @@ variable "asset_id" {
   default     = ""
 }
 
-variable "asset_fqdn" {
-  description = "Optional. The fully qualified domain name to use for a new asset. Needs allow_create = true."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.asset_fqdn == "" || (can(regex("^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$", var.asset_fqdn)) && !can(regex("^[0-9.]+$", var.asset_fqdn)))
-    error_message = "asset_fqdn must look like a domain name (for example host.example.com) and must not be only numbers and dots."
-  }
-}
-
 variable "asset_name" {
-  description = "Optional. The display name for a new asset. Needs allow_create = true."
+  description = "Optional override for the new asset's display name. Needs allow_create."
   type        = string
   default     = ""
 }
@@ -209,8 +198,14 @@ variable "allow_create" {
   default     = false
 }
 
-variable "with_static_ip" {
-  description = "Tell the installer the asset has a static IP. Needs allow_create = true. Cannot be used with asset_fqdn."
+variable "use_fqdn" {
+  description = "Enroll the new asset by the VM's own FQDN, found on the VM at run time. Needs allow_create. See the segment-connector-script module."
+  type        = bool
+  default     = false
+}
+
+variable "use_static_ip" {
+  description = "Enroll the new asset by static IP, named after the VM's hostname as configured on the VM. Needs allow_create. See the segment-connector-script module."
   type        = bool
   default     = false
 }
