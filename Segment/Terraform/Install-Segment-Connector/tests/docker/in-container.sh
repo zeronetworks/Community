@@ -10,8 +10,7 @@
 #      against the fake installer from the zip, then checks what happened.
 #      Nothing contacts a real Zero Networks service.
 #   3. Starts a local HTTPS test server on 127.0.0.1:8443 that serves the zip for
-#      the installer_url variants (auth-protected, open and redirect paths).
-#      It is stopped at the end.
+#      the installer_url variants (open and redirect paths). It is stopped at the end.
 #
 # The scripts must run as root, so this runs as root inside the container.
 # Each check clears the files left behind by the one before it.
@@ -29,10 +28,10 @@ ZIP=$BUILD/segment-connector-linux-installer.zip
 # download600: download_timeout = 600. enroll_fqdn / enroll_fqdn_name (use_fqdn, with
 # and without asset_name), enroll_static / enroll_static_name (use_static_ip, with and
 # without asset_name), asset_force: enrollment options. token_file: token_source = file.
-# url_header: installer_url with the token in the Authorization header.
-# url_noheader: installer_url with no token header. url_redirect: installer_url
-# that answers with a 302 (the token header is set).
-VARIANTS="default strict reinstall download600 enroll_fqdn enroll_fqdn_name enroll_static enroll_static_name asset_force token_file url_header url_noheader url_redirect"
+# url: installer_url with no token. url_redirect: installer_url that answers with a 302.
+# embedded: token_source = embedded (install.sh is checked). embedded_uninstall:
+# token_source = embedded (uninstall.sh is checked; both scripts are rendered per variant).
+VARIANTS="default strict reinstall download600 enroll_fqdn enroll_fqdn_name enroll_static enroll_static_name asset_force token_file url url_redirect embedded embedded_uninstall"
 
 # Paths the rendered scripts use (the core module defaults).
 IDENTITY=/var/zeronetworks/.zn-internal/identity.json
@@ -47,8 +46,6 @@ OUT=/tmp/case-output.txt              # stdout and stderr of the last script run
 NOEXT_DIR=/tmp/no-extractor-bin       # a PATH with no unzip and no python
 HOSTNAME_STUB_DIR=/tmp/hostname-stub-bin # a PATH folder with a fake hostname command
 PY_ONLY_DIR=/tmp/python-only-bin     # a PATH with python3 and no curl, wget or unzip
-SPY_DIR=/tmp/curl-spy-bin            # a PATH folder whose curl records its arguments
-CURL_ARGV=/tmp/curl-argv.txt         # the arguments the curl spy recorded
 SERVER_PY=/tmp/installer-server.py   # the local HTTPS test server
 SERVER_LOG=/tmp/installer-server.log # one line per request: path, status, header flags
 SERVER_ERR=/tmp/installer-server.err # the server's own stderr
@@ -58,9 +55,7 @@ SERVER_PID=""
 
 TOKEN="test-token-ABC123"
 FILE_TOKEN="FILE-TOKEN-MUST-NOT-LEAK-987"
-WRONG_TOKEN="wrong-token-XYZ-789"
 TOKEN_B64=$(printf '%s' "$TOKEN" | base64 | tr -d '\n')
-WRONG_B64=$(printf '%s' "$WRONG_TOKEN" | base64 | tr -d '\n')
 BASH_BIN=$(command -v bash)
 
 PASS=0
@@ -146,7 +141,7 @@ args_are() { [ "$(last_args)" = "$1" ]; }
 # Clears the files and folders that a previous check may have left behind.
 # The server log and the curl spy log are emptied too, so each case sees only its own requests.
 reset_state() {
-  rm -f "$IDENTITY" "$CALLS" "$TOKEN_FILE" "$LOG_FILE" "$OUT" "$CURL_ARGV"
+  rm -f "$IDENTITY" "$CALLS" "$TOKEN_FILE" "$LOG_FILE" "$OUT"
   rm -rf "$STAGING" "$LOGS_DIR"
   if [ -n "$SERVER_PID" ]; then
     : >"$SERVER_LOG"
@@ -563,22 +558,6 @@ make_python_only_dir() {
   [ -e "$PY_ONLY_DIR/python3" ] && [ ! -e "$PY_ONLY_DIR/curl" ] && [ ! -e "$PY_ONLY_DIR/wget" ]
 }
 
-# Makes a PATH folder whose curl writes its arguments to CURL_ARGV, then runs the real
-# curl. The token is passed in the curl config input, so it should never show up there.
-# Fails (and creates nothing) when curl is not installed in this image.
-make_curl_spy() {
-  local real
-  rm -rf "$SPY_DIR"
-  real=$(command -v curl 2>/dev/null) || return 1
-  mkdir -p "$SPY_DIR"
-  cat >"$SPY_DIR/curl" <<SPYEOF
-#!/bin/sh
-printf '%s\n' "\$*" >>"$CURL_ARGV"
-exec "$real" "\$@"
-SPYEOF
-  chmod 755 "$SPY_DIR/curl"
-}
-
 # Writes the local HTTPS test server, makes its certificate and starts it on
 # 127.0.0.1:8443. Sets SERVER_PID. Returns non-zero when it does not start.
 start_server() {
@@ -589,7 +568,6 @@ import ssl
 import sys
 
 cert, key, log_path = sys.argv[1], sys.argv[2], sys.argv[3]
-token = os.environ["ZN_TEST_TOKEN"]
 zip_path = os.environ["ZN_TEST_ZIP"]
 
 
@@ -598,26 +576,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        value = self.headers.get("Authorization")
-        if value is None:
-            presence, match = "absent", "n/a"
-        else:
-            presence = "present"
-            match = "yes" if value == token else "no"
-        # Only the path, the status and the header flags are logged, never the header value.
+        # Only the path, the status and whether an Authorization header came in are logged.
+        presence = "present" if self.headers.get("Authorization") is not None else "absent"
         if path == "/redir":
             status = 302
-        elif path == "/installer.zip":
-            status = 200 if match == "yes" else 401
         elif path == "/installer-open.zip":
             status = 200
         else:
             status = 404
         with open(log_path, "a") as log:
-            log.write("%s %d auth=%s match=%s\n" % (path, status, presence, match))
+            log.write("%s %d auth=%s\n" % (path, status, presence))
         if status == 302:
             self.send_response(302)
-            self.send_header("Location", "/installer.zip")
+            self.send_header("Location", "/installer-open.zip")
             self.send_header("Content-Length", "0")
             self.end_headers()
         elif status == 200:
@@ -649,7 +620,7 @@ PYEOF
     -keyout "$KEY_FILE" -out "$CERT_FILE" >/dev/null 2>&1 || return 1
 
   : >"$SERVER_LOG"
-  ZN_TEST_TOKEN=$TOKEN ZN_TEST_ZIP=$ZIP python3 -I "$SERVER_PY" "$CERT_FILE" "$KEY_FILE" "$SERVER_LOG" \
+  ZN_TEST_ZIP=$ZIP python3 -I "$SERVER_PY" "$CERT_FILE" "$KEY_FILE" "$SERVER_LOG" \
     >"$SERVER_ERR" 2>&1 &
   SERVER_PID=$!
 
@@ -688,60 +659,30 @@ run_url_script() {
 # installer_url checks (local HTTPS server)
 # ---------------------------------------------------------------------------
 
-# 13. installer_url with installer_url_token_header: the token is sent in the header, the
-# server accepts it, and the token never reaches the output, the log or the curl arguments.
-case_url_header() {
-  begin_case "13. installer_url + token header: download sends the token and the install works"
+# 13. installer_url with no token header: the download is plain and the server sees no
+# Authorization header. The install works with the token from the environment.
+case_url_plain() {
+  begin_case "13. installer_url: plain download, no Authorization header is sent, install works"
   reset_state
   export FAKE_MODE=connected
-  if [ -x "$SPY_DIR/curl" ]; then
-    run_url_script url_header "$SPY_DIR:$PATH"
-  else
-    run_url_script url_header
-  fi
-  check "install script exits 0" [ "$RC" -eq 0 ]
-  check "installer was called once" [ "$(calls_count)" -eq 1 ]
-  check "installer arguments are: -install -token <token> -run-as zn-user" \
-    args_are "-install -token $TOKEN -run-as zn-user"
-  check "server saw the Authorization header with the token (200)" \
-    has_text "$SERVER_LOG" "/installer.zip 200 auth=present match=yes"
-  check "server log has no token value" lacks_text "$SERVER_LOG" "$TOKEN"
-  check "script output has no token value" lacks_text "$OUT" "$TOKEN"
-  check "install log has no token value" lacks_text "$LOG_FILE" "$TOKEN"
-  if [ -x "$SPY_DIR/curl" ]; then
-    check "curl ran through the argv spy" test -s "$CURL_ARGV"
-    check "curl reads the header from its config input (-K -)" has_text "$CURL_ARGV" "-K -"
-    check "curl command line has no token" lacks_text "$CURL_ARGV" "$TOKEN"
-  else
-    echo "    NOTE  curl is not installed in this image, so the download used wget or python;"
-    echo "          the curl argument check does not apply here"
-  fi
-  end_case
-}
-
-# 14. installer_url without a token header: the server sees no Authorization header.
-case_url_noheader() {
-  begin_case "14. installer_url without a token header: no Authorization header is sent"
-  reset_state
-  export FAKE_MODE=connected
-  run_url_script url_noheader
+  run_url_script url
   check "install script exits 0" [ "$RC" -eq 0 ]
   check "installer was called once" [ "$(calls_count)" -eq 1 ]
   check "installer arguments are: -install -token <token> -run-as zn-user" \
     args_are "-install -token $TOKEN -run-as zn-user"
   check "server saw no Authorization header on /installer-open.zip (200)" \
-    has_text "$SERVER_LOG" "/installer-open.zip 200 auth=absent match=n/a"
+    has_text "$SERVER_LOG" "/installer-open.zip 200 auth=absent"
   end_case
 }
 
-# 15. No token: the script stops before it downloads anything (the token is read first).
+# 14. No token: the script stops before it downloads anything (the token is read first).
 case_url_missing_token() {
-  begin_case "15. installer_url with no token: fails before the download"
+  begin_case "14. installer_url with no token: fails before the download"
   reset_state
   export FAKE_MODE=connected
   local saved_b64=${ZN_SEGMENT_CONNECTOR_TOKEN_B64:-}
   unset ZN_SEGMENT_CONNECTOR_TOKEN_B64
-  run_url_script url_header
+  run_url_script url
   export ZN_SEGMENT_CONNECTOR_TOKEN_B64=$saved_b64
   check "install script exits 1" [ "$RC" -eq 1 ]
   check "output says no enrollment token was found" has_text "$OUT" "No enrollment token was found"
@@ -750,54 +691,59 @@ case_url_missing_token() {
   end_case
 }
 
-# 16. A wrong token: the server answers 401, the script fails, the installer never runs.
-case_url_wrong_token() {
-  begin_case "16. installer_url with a wrong token: exit non-zero, no installer run, hint names installer_url"
-  reset_state
-  export FAKE_MODE=connected
-  local saved_b64=${ZN_SEGMENT_CONNECTOR_TOKEN_B64:-}
-  export ZN_SEGMENT_CONNECTOR_TOKEN_B64=$WRONG_B64
-  run_url_script url_header
-  export ZN_SEGMENT_CONNECTOR_TOKEN_B64=$saved_b64
-  check "install script exits non-zero" [ "$RC" -ne 0 ]
-  check "server answered the wrong token with 401" \
-    has_text "$SERVER_LOG" "/installer.zip 401 auth=present match=no"
-  check "output names installer_url" has_text "$OUT" "installer_url"
-  check "installer was not called" [ "$(calls_count)" -eq 0 ]
-  check "run does not report a connected state" lacks_text "$OUT" "state=connected"
-  check "wrong token is absent from the output" lacks_text "$OUT" "$WRONG_TOKEN"
-  check "wrong token is absent from the log" lacks_text "$LOG_FILE" "$WRONG_TOKEN"
-  end_case
-}
-
-# 17. A redirect is not followed when the token header is set: exit non-zero and the
-# server never gets a request for the redirect target.
-case_url_redirect_refused() {
-  begin_case "17. installer_url + token header with a 302: redirect refused, exit non-zero"
+# 15. A redirect is followed: the server answers 302 to the zip, the download succeeds
+# and the installer runs.
+case_url_redirect() {
+  begin_case "15. installer_url with a 302: redirect followed, install works"
   reset_state
   export FAKE_MODE=connected
   run_url_script url_redirect
-  check "install script exits non-zero" [ "$RC" -ne 0 ]
-  check "server answered /redir with 302" has_text "$SERVER_LOG" "/redir 302 auth=present match=yes"
-  check "server got no follow-up request to /installer.zip" lacks_text "$SERVER_LOG" "/installer.zip"
-  check "installer was not called" [ "$(calls_count)" -eq 0 ]
-  check "output says redirects are not followed" has_text "$OUT" "Redirects are not followed"
+  check "install script exits 0" [ "$RC" -eq 0 ]
+  check "server answered /redir with 302" has_text "$SERVER_LOG" "/redir 302 auth=absent"
+  check "server then served /installer-open.zip (200)" has_text "$SERVER_LOG" "/installer-open.zip 200 auth=absent"
+  check "installer was called once" [ "$(calls_count)" -eq 1 ]
   end_case
 }
 
-# 18. Python only (no curl, no wget, no unzip): the download and the extraction use python,
-# and the token header still reaches the server.
+# 16. Python only (no curl, no wget, no unzip): the download and the extraction use python.
 case_url_python_only() {
-  begin_case "18. Python only (no curl, wget or unzip): python downloads and extracts the zip"
+  begin_case "16. Python only (no curl, wget or unzip): python downloads and extracts the zip"
   reset_state
   export FAKE_MODE=connected
-  run_url_script url_header "$PY_ONLY_DIR"
+  run_url_script url "$PY_ONLY_DIR"
   check "install script exits 0" [ "$RC" -eq 0 ]
   check "installer was called once" [ "$(calls_count)" -eq 1 ]
   check "installer arguments are: -install -token <token> -run-as zn-user" \
     args_are "-install -token $TOKEN -run-as zn-user"
-  check "server saw the Authorization header with the token (200)" \
-    has_text "$SERVER_LOG" "/installer.zip 200 auth=present match=yes"
+  check "server served /installer-open.zip (200)" has_text "$SERVER_LOG" "/installer-open.zip 200"
+  end_case
+}
+
+# 17. token_source = embedded: the token written into the script is used for the install and
+# for the uninstall, so the uninstall script runs the installer with -uninstall and the token.
+case_embedded() {
+  begin_case "17. token_source = embedded: install and uninstall scripts both carry the token"
+  # The environment token is removed for these runs, so the token must come from the script.
+  local saved_b64=${ZN_SEGMENT_CONNECTOR_TOKEN_B64:-}
+  unset ZN_SEGMENT_CONNECTOR_TOKEN_B64
+  reset_state
+  export FAKE_MODE=connected
+  run_script embedded install
+  check "embedded install script exits 0" [ "$RC" -eq 0 ]
+  check "embedded install: installer arguments are: -install -token <token> -run-as zn-user" \
+    args_are "-install -token $TOKEN -run-as zn-user"
+  check "embedded install: no missing-token error" lacks_text "$OUT" "No enrollment token was found"
+
+  reset_state
+  export FAKE_MODE=connected
+  run_script embedded_uninstall uninstall
+  export ZN_SEGMENT_CONNECTOR_TOKEN_B64=$saved_b64
+  check "embedded uninstall script exits 0" [ "$RC" -eq 0 ]
+  check "embedded uninstall: installer was called with -uninstall" has_line "$CALLS" "ARG -uninstall"
+  check "embedded uninstall: installer arguments are: -uninstall -token <token>" \
+    args_are "-uninstall -token $TOKEN"
+  check "embedded uninstall: script did not stop for a missing token" \
+    lacks_text "$OUT" "No enrollment token was found"
   end_case
 }
 
@@ -845,7 +791,6 @@ main() {
   fi
   export CURL_CA_BUNDLE=$CERT_FILE
   export SSL_CERT_FILE=$CERT_FILE
-  make_curl_spy || echo "Note: curl is not installed; the curl argument check is skipped."
   if ! make_python_only_dir; then
     echo "FAIL  could not build the python-only PATH folder"
   fi
@@ -872,16 +817,15 @@ main() {
   case_dns_fail_strict
   case_uninstall
   case_no_extractor
-  case_url_header
-  case_url_noheader
+  case_url_plain
   case_url_missing_token
-  case_url_wrong_token
-  case_url_redirect_refused
+  case_url_redirect
   case_url_python_only
+  case_embedded
 
   stop_server
-  rm -rf "$NOEXT_DIR" "$PY_ONLY_DIR" "$SPY_DIR" "$HOSTNAME_STUB_DIR"
-  rm -f "$CERT_FILE" "$KEY_FILE" "$SERVER_PY" "$SERVER_LOG" "$SERVER_ERR" "$CURL_ARGV"
+  rm -rf "$NOEXT_DIR" "$PY_ONLY_DIR" "$HOSTNAME_STUB_DIR"
+  rm -f "$CERT_FILE" "$KEY_FILE" "$SERVER_PY" "$SERVER_LOG" "$SERVER_ERR"
   unset CURL_CA_BUNDLE SSL_CERT_FILE
   reset_state
 

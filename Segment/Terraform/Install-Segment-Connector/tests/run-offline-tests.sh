@@ -14,6 +14,8 @@
 #   T5  render the core module into test scripts (tests/build/<variant>/) and
 #       run shellcheck on them and on the test harness.
 #   T6  Linux container checks (tests/docker/run-docker-tests.sh).
+#   T7  docs match variables: every input is named in the READMEs, and removed
+#       inputs are gone (tests/check-docs.sh). A plain sh script on the host.
 #
 # Options (environment variables):
 #   TF_IMAGE           Terraform image (default hashicorp/terraform:1.9)
@@ -129,9 +131,10 @@ enroll_static|verify_timeout=10 allow_create=true use_static_ip=true
 enroll_static_name|verify_timeout=10 allow_create=true use_static_ip=true asset_name=edge-01
 asset_force|verify_timeout=10 asset_id=0123456789abcdef force=true
 token_file|verify_timeout=10 token_source=file token_file_path=/root/zn-test-token
-url_header|verify_timeout=10 installer_url=https://localhost:8443/installer.zip installer_url_token_header=Authorization
-url_noheader|verify_timeout=10 installer_url=https://localhost:8443/installer-open.zip
-url_redirect|verify_timeout=10 installer_url=https://localhost:8443/redir installer_url_token_header=Authorization"
+url|verify_timeout=10 installer_url=https://localhost:8443/installer-open.zip
+url_redirect|verify_timeout=10 installer_url=https://localhost:8443/redir
+embedded|verify_timeout=10 token_source=embedded token=test-token-ABC123
+embedded_uninstall|verify_timeout=10 token_source=embedded token=test-token-ABC123"
 
 main() {
   local dir label name spec file
@@ -196,6 +199,9 @@ VARIANT_LIST
   else
     run_step "T6 Linux container checks" "$SCRIPT_DIR/docker/run-docker-tests.sh"
   fi
+
+  echo "== T7 docs match variables"
+  run_step "T7 docs match variables" sh "$SCRIPT_DIR/check-docs.sh"
 
   echo
   echo "== Summary"

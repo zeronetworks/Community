@@ -92,30 +92,31 @@ variable "installer_url" {
   default     = ""
 }
 
-variable "installer_url_token_header" {
-  description = "Header that carries the install token on the installer_url download (for example Authorization)."
+variable "token" {
+  description = "Token written into the scripts when token_source is embedded. Test value only."
   type        = string
   default     = ""
+  sensitive   = true
 }
 
 # The core module with the test values.
 module "script" {
   source = "../../modules/segment-connector-script"
 
-  token_source               = var.token_source
-  token_file_path            = var.token_file_path
-  reinstall                  = var.reinstall
-  download_timeout           = var.download_timeout
-  allow_create               = var.allow_create
-  use_fqdn                   = var.use_fqdn
-  asset_name                 = var.asset_name
-  use_static_ip              = var.use_static_ip
-  asset_id                   = var.asset_id
-  force                      = var.force
-  verify_timeout             = var.verify_timeout
-  verify_strict              = var.verify_strict
-  installer_url              = var.installer_url
-  installer_url_token_header = var.installer_url_token_header
+  token_source     = var.token_source
+  token            = var.token
+  token_file_path  = var.token_file_path
+  reinstall        = var.reinstall
+  download_timeout = var.download_timeout
+  allow_create     = var.allow_create
+  use_fqdn         = var.use_fqdn
+  asset_name       = var.asset_name
+  use_static_ip    = var.use_static_ip
+  asset_id         = var.asset_id
+  force            = var.force
+  verify_timeout   = var.verify_timeout
+  verify_strict    = var.verify_strict
+  installer_url    = var.installer_url
 }
 
 # The install script, printed as plain text by "terraform output -raw".
