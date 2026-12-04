@@ -23,6 +23,11 @@ output "settings_timestamp" {
   sensitive   = true
 }
 
+output "sas_window_script_fingerprint" {
+  description = "Hash of the inputs that make the extension re-run (script, zip, URL, reinstall_trigger, action). The download link is renewed when it changes. Not secret: it is a SHA-256 hash."
+  value       = time_static.sas.triggers["rerun_fingerprint"]
+}
+
 output "sas_window_fingerprint" {
   description = "Hash of the VM list that the download link's time window is tied to. It changes when VMs are added, removed or reordered, which mints a new link. Not secret: it is a SHA-1 hash of the resource IDs."
   value       = time_static.sas.triggers["vm_ids"]

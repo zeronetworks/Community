@@ -33,6 +33,17 @@ variable "installer_zip_local_path" {
   default     = ""
 }
 
+variable "script_blob_name" {
+  description = "Name of the install (or uninstall) script blob in the container. The VM downloads it under this name and runs it. Two module calls that share one container need different script_blob_name values, and different installer blob names too (the zip name is the file name of installer_zip_local_path). Must not be empty and must not contain a slash or a single quote."
+  type        = string
+  default     = "segment-connector.sh"
+
+  validation {
+    condition     = var.script_blob_name != "" && !can(regex("[/']", var.script_blob_name))
+    error_message = "script_blob_name must not be empty and must not contain / or '."
+  }
+}
+
 # ---------------------------------------------------------------
 # How the VM gets the files and the token
 # ---------------------------------------------------------------
@@ -49,7 +60,7 @@ variable "token_delivery" {
 }
 
 variable "blob_download" {
-  description = "How the VM downloads the zip and script. \"sas\" puts a short-lived read-only link in the settings. \"managed_identity\" lets the VM's identity read the blobs, so no link is needed."
+  description = "How the VM downloads the zip and script. \"sas\" puts a short-lived read-only link in the settings. \"managed_identity\" lets the VM's identity read the blobs, so no link is needed. Terraform still reads the storage account key in both modes (see the README)."
   type        = string
   default     = "sas"
 
@@ -60,7 +71,7 @@ variable "blob_download" {
 }
 
 variable "managed_identity_client_id" {
-  description = "Client ID of the user-assigned identity the VM uses to read the blobs (blob_download = \"managed_identity\"). Leave empty to use the VM's system-assigned identity."
+  description = "Client ID of the user-assigned identity the VM uses to DOWNLOAD the zip and script from storage. Only used when blob_download = \"managed_identity\"; ignored with \"sas\". Leave empty to use the VM's system-assigned identity. Not the same as azure_managed_identity_client_id, which is for reading the Key Vault secret."
   type        = string
   default     = ""
 }
@@ -77,7 +88,7 @@ variable "sas_hours" {
 }
 
 variable "token" {
-  description = "Enrollment token. Only used when token_delivery = \"protected_settings\". Never written to a file that is not encrypted by Azure."
+  description = "Enrollment token. Only used when token_delivery = \"protected_settings\"; ignored with \"key_vault\", so it can be left empty then. It is kept in Terraform state. Never written to a file that is not encrypted by Azure."
   type        = string
   default     = ""
   sensitive   = true
@@ -96,7 +107,7 @@ variable "azure_key_vault_secret_name" {
 }
 
 variable "azure_managed_identity_client_id" {
-  description = "Client ID of the VM identity used to read the Key Vault secret (IMDS). Empty means the system-assigned identity. Only used when token_delivery = \"key_vault\"."
+  description = "Client ID of the identity the VM uses to READ THE KEY VAULT SECRET (through IMDS). Empty means the system-assigned identity. Only used when token_delivery = \"key_vault\". Not the same as managed_identity_client_id, which is for downloading the blobs."
   type        = string
   default     = ""
 }
@@ -106,13 +117,13 @@ variable "azure_managed_identity_client_id" {
 # ---------------------------------------------------------------
 
 variable "extension_name" {
-  description = "Name of the VM extension. Azure allows only one CustomScript extension per VM, so pick a name that does not clash with another one."
+  description = "Name of the VM extension. Azure allows only one CustomScript extension per VM whatever its name, so a different name does not avoid a clash with an existing CustomScript extension. It only changes the name shown in Azure."
   type        = string
   default     = "zn-segment-connector"
 }
 
 variable "timeout_minutes" {
-  description = "How long Terraform waits for the extension to finish creating."
+  description = "How long Terraform waits for the extension to finish creating. Applies to create only. Updates and re-runs use the provider's default timeout."
   type        = number
   default     = 30
 }
@@ -149,21 +160,15 @@ variable "installer_url" {
   }
 }
 
-variable "installer_url_token_header" {
-  description = "Optional HTTP header name the VM sends with the installer_url download (for example \"Authorization\"). Needs installer_url. Empty means no header is sent."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.installer_url_token_header == "" || can(regex("^[A-Za-z0-9-]+$", var.installer_url_token_header))
-    error_message = "installer_url_token_header must be empty or an HTTP header name made of letters, digits and hyphens."
-  }
-}
-
 variable "staging_dir" {
-  description = "Folder on the VM where the installer is unpacked."
+  description = "Folder on the VM where the installer is unpacked. Must be an absolute path (start with /)."
   type        = string
   default     = "/opt/zn-segment-connector-setup"
+
+  validation {
+    condition     = can(regex("^/", var.staging_dir))
+    error_message = "staging_dir must be an absolute path that starts with /."
+  }
 }
 
 variable "identity_file" {

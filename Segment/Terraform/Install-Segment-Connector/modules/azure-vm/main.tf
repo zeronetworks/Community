@@ -1,7 +1,7 @@
 # Installs the Segment Connector on Azure Linux VMs.
 #
 # What this file does, in order:
-#   1. Builds the install script with the core module.
+#   1. Builds the install or uninstall script with the core module.
 #   2. Uploads the script (and the installer zip, if a local zip is given)
 #      to a blob container.
 #   3. Makes a short-lived read-only link (SAS) to that container.
@@ -17,9 +17,6 @@
 # ---------------------------------------------------------------
 
 locals {
-  # Names of the two files in the blob container.
-  script_blob_name = "segment-connector.sh"
-
   # True when the zip is uploaded from this computer. False when the VM
   # downloads it from installer_url instead.
   use_zip = var.installer_zip_local_path != ""
@@ -35,26 +32,36 @@ locals {
   # when a local zip is given, so URL mode never touches the file.
   zip_md5 = local.use_zip ? filemd5(var.installer_zip_local_path) : ""
 
-  # Text of the install script, from the core module.
-  script_content = module.script.install_script
+  # Text of the script the VM runs. The core module's user_data follows
+  # var.action: the install script, or the uninstall script when action is
+  # "uninstall".
+  script_content = module.script.user_data
 
-  # Number that changes when a re-run should happen. The extension sees
-  # the change in its settings and runs the script again.
-  # The number is taken from the first 7 hex digits of a SHA-1 hash, so it
-  # always fits in a 32-bit integer.
-  rerun_timestamp = parseint(substr(sha1(join("|", [
+  # Inputs that decide when the extension must run again. Both values
+  # below are built from this same list.
+  rerun_inputs = [
     sha1(local.script_content),
     local.zip_md5,
     var.installer_url,
     var.reinstall_trigger,
     var.action,
-  ])), 0, 7), 16)
+  ]
+
+  # Number that changes when a re-run should happen. The extension sees
+  # the change in its settings and runs the script again.
+  # The number is taken from the first 7 hex digits of a SHA-1 hash, so it
+  # always fits in a 32-bit integer.
+  rerun_timestamp = parseint(substr(sha1(join("|", local.rerun_inputs)), 0, 7), 16)
+
+  # SHA-256 of the same inputs. Not secret: it is only a fingerprint. Used
+  # to renew the download link (time_static.sas) whenever a re-run is due.
+  rerun_fingerprint = nonsensitive(sha256(join("|", local.rerun_inputs)))
 
   # Shell command the extension runs. The token goes in front as an
   # environment variable, but only when it is delivered this way.
   # Base64 keeps the token safe to put in a command line.
   token_prefix = var.token_delivery == "protected_settings" ? "ZN_SEGMENT_CONNECTOR_TOKEN_B64=${base64encode(var.token)} " : ""
-  command      = "${local.token_prefix}/bin/bash ${local.script_blob_name}"
+  command      = "${local.token_prefix}/bin/bash ${var.script_blob_name}"
 
   # Managed identity settings for the extension. An empty client ID means
   # the VM's system-assigned identity is used.
@@ -90,9 +97,8 @@ module "script" {
 
   # The zip sits next to the script on the VM, so the script finds it
   # by its file name alone. In URL mode the core default name is used.
-  installer_zip_path         = local.use_zip ? local.zip_blob_name : "segment-connector-linux-installer.zip"
-  installer_url              = var.installer_url
-  installer_url_token_header = var.installer_url_token_header
+  installer_zip_path = local.use_zip ? local.zip_blob_name : "segment-connector-linux-installer.zip"
+  installer_url      = var.installer_url
 
   staging_dir   = var.staging_dir
   identity_file = var.identity_file
@@ -121,7 +127,7 @@ module "script" {
 }
 
 # ---------------------------------------------------------------
-# Input checks: exactly one installer source
+# Input checks: installer source and token
 # ---------------------------------------------------------------
 
 # A resource with no for_each, so the checks run on every plan, even when
@@ -137,6 +143,12 @@ resource "terraform_data" "inputs_check" {
     precondition {
       condition     = !(var.installer_zip_local_path != "" && var.installer_url != "")
       error_message = "Set only one of installer_zip_local_path and installer_url."
+    }
+
+    # With token_delivery = "protected_settings", a token must be given.
+    precondition {
+      condition     = var.token_delivery != "protected_settings" || var.token != ""
+      error_message = "token must be set when token_delivery is \"protected_settings\"."
     }
   }
 }
@@ -166,9 +178,10 @@ resource "azurerm_storage_blob" "installer" {
   content_md5 = local.zip_md5
 }
 
-# The install script. Terraform uploads the text from the core module.
+# The install or uninstall script. Terraform uploads the text from the core
+# module.
 resource "azurerm_storage_blob" "script" {
-  name                   = local.script_blob_name
+  name                   = var.script_blob_name
   storage_account_name   = var.storage_account_name
   storage_container_name = var.storage_container_name
   type                   = "Block"
@@ -186,6 +199,13 @@ resource "time_static" "sas" {
   triggers = {
     reinstall_trigger = var.reinstall_trigger
     sas_hours         = tostring(var.sas_hours)
+
+    # Hash of everything that makes the extension run again: the script,
+    # the zip, the URL, reinstall_trigger and action. When any of them
+    # changes, the extension re-runs, so it needs a fresh link. Without
+    # this, the re-run could reuse a link that has already expired.
+    # Not secret: it is a SHA-256 hash.
+    rerun_fingerprint = local.rerun_fingerprint
 
     # Adding, removing or reordering VMs starts a new link window. Without
     # this, a VM added weeks later could get a link that expires before it
@@ -265,12 +285,6 @@ resource "azurerm_virtual_machine_extension" "script" {
   }
 
   lifecycle {
-    # With token_delivery = "protected_settings", a token must be given.
-    precondition {
-      condition     = var.token_delivery != "protected_settings" || var.token != ""
-      error_message = "token must be set when token_delivery is \"protected_settings\"."
-    }
-
     # Same installer checks as terraform_data.inputs_check, repeated here
     # so the error also shows on the extension itself.
     precondition {
