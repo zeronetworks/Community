@@ -1,0 +1,44 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# Do not put secrets here. Set them in your shell:
+#   export TF_VAR_token='<token>'
+#   export TF_VAR_proxmox_api_token='<user@realm!tokenid=secret>'
+# WARNING: the token ends up in a snippet file on the Proxmox datastore. See README.md.
+
+# Proxmox access. Replace the example host and node with your own.
+proxmox_endpoint     = "https://pve.example.com:8006/"
+proxmox_insecure     = false
+proxmox_node         = "pve"
+proxmox_ssh_username = "root"
+
+# Optional. A private key file (no passphrase) the node accepts. Leave empty to use your ssh-agent.
+# proxmox_ssh_private_key_path = "~/.ssh/id_ed25519"
+
+# The cloud-init template to clone, and where the new VM's disk and snippet file go.
+template_vm_id        = 9000
+datastore_id          = "local-lvm"
+snippets_datastore_id = "local"
+
+vm_name   = "connector-proxmox-test"
+cores     = 2
+memory_mb = 2048
+
+# Where the VM gets the installer zip. Pick one:
+#  1. Portal link (default): leave installer_url empty and set zn_api_url. Terraform asks the portal for a
+#     short-lived signed link. Set the API key in your shell: export TF_VAR_zn_api_token='<portal API key>'
+#  2. Your own link: set installer_url to an https:// link the VM can download without a login.
+zn_api_url    = "example-admin.zeronetworks.com"
+installer_url = ""
+
+# Optional, and only with your own installer_url. The install token is sent as this header's value when the
+# VM downloads installer_url. Empty means no header. The header value is the token, so it lands in the
+# snippet file in plain text too. It is ignored when the link comes from the portal.
+installer_url_token_header = ""
+
+# Enrollment. A new VM is not in the portal yet.
+# use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
+allow_create  = true
+use_fqdn      = false
+asset_name    = "connector-proxmox-test"
+use_static_ip = false
+
+run_as = "zn-user"
