@@ -44,16 +44,19 @@ Most hosts need no enrollment settings. Use these only for a host that is not ye
 | You want to                                 | Set                                                   |
 |---------------------------------------------|-------------------------------------------------------|
 | Attach to an existing portal asset          | `asset_id` (no `allow_create`)                        |
-| Create a new asset, name from the cloud     | `allow_create = true`                                 |
-| Create a new asset with an FQDN             | `allow_create = true` and `asset_fqdn`                |
+| Create a new asset, name from the portal    | `allow_create = true`                                 |
+| Create a new asset named by the host's FQDN | `allow_create = true` and `use_fqdn = true`           |
 | Create a new asset with a display name      | `allow_create = true` and `asset_name`                |
-| Create a new asset by static IP             | `allow_create = true`, `with_static_ip = true`, `asset_name` |
+| Create a new asset by static IP, named by the host's hostname | `allow_create = true` and `use_static_ip = true` |
 
 Rules the module checks:
 
-- `asset_fqdn`, `asset_name` and `with_static_ip` all need `allow_create = true`.
-- `with_static_ip` needs an `asset_name`, and cannot be combined with `asset_fqdn`.
-- `asset_fqdn` must contain a dot and cannot be an IP address.
+- `use_fqdn`, `use_static_ip` and `asset_name` all need `allow_create = true`.
+- `use_fqdn` and `use_static_ip` cannot both be true.
+- `use_static_ip` does not need `asset_name`. The name comes from the host's hostname.
+- `asset_name`, when set, overrides the derived name in either mode.
+- Terraform only picks the mode. The script finds the host's FQDN or hostname on the VM, at run time.
+  See [How the host FQDN and hostname are found](../../README.md#how-the-host-fqdn-and-hostname-are-found).
 
 ## Token sources
 
@@ -114,7 +117,7 @@ If a switch is on, it wins over the same name in `installer_env`.
 | `install_script` | The full install script. Marked sensitive (see below) |
 | `uninstall_script` | The full uninstall script. Never contains the token |
 | `user_data` | The same text as `install_script`, for cloud-init. Marked sensitive |
-| `install_args` | The installer arguments, before quoting. Never contains the token |
+| `install_args` | The installer arguments, before quoting. Host values show as `<host-fqdn>` or `<host-hostname>`, because the script fills them in on the VM at run time. Never contains the token |
 | `script_sha256` | Checksum of `install_script`. Changes when the script changes. Marked sensitive |
 
 ## Tests
@@ -132,6 +135,10 @@ The tests check: default arguments, each valid enrollment combination, each inva
 combination (which must fail), the download timeout, the order of environment
 settings, shell quoting of values with a single quote, and that the token only
 appears where the token source allows it.
+
+The host FQDN and hostname are not known to Terraform. The script resolves them at
+run time, on install only. The Docker test (T6 in the project README) sets a fixed
+hostname and a stubbed `hostname` command, so it can check the flags built from them.
 
 ## Security notes
 

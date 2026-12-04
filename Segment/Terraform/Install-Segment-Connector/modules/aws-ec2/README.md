@@ -118,8 +118,8 @@ These match the core script module. The defaults are the same.
 | `identity_file`, `log_file` | Files on the instance for the connector identity and the log. |
 | `run_as` | `zn-user` or `root`. |
 | `force` | Pass the force flag to the installer. |
-| `asset_id`, `asset_fqdn`, `asset_name` | Asset details. `asset_fqdn` and `asset_name` need `allow_create`. |
-| `allow_create`, `with_static_ip` | Asset creation options. |
+| `asset_id`, `asset_name` | Asset details. `asset_name` needs `allow_create`. |
+| `allow_create`, `use_fqdn`, `use_static_ip` | Asset creation options (the FQDN or hostname is found on the instance). |
 | `installer_env` | Extra environment variables for the installer. |
 | `download_timeout`, `trace`, `log_to_console` | Installer logging and download options. |
 | `report_version` | Log the installer version first. |
