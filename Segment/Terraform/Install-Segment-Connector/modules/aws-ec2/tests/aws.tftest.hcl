@@ -112,10 +112,19 @@ run "default_install_plan" {
     error_message = "The SSM document must not declare parameters."
   }
 
-  # The instance read policy must only allow reading under the key prefix.
+  # The instance read policy must allow only the exact objects the instances download.
   assert {
-    condition     = jsonencode(jsondecode(output.instance_read_policy_json).Statement[0].Resource) == jsonencode(tolist(["arn:aws:s3:::example-bucket/zn-segment-connector/*"]))
-    error_message = "The read policy must be limited to the zn-segment-connector/ key prefix."
+    condition = jsonencode(jsondecode(output.instance_read_policy_json).Statement[0].Resource) == jsonencode(tolist([
+      "arn:aws:s3:::example-bucket/zn-segment-connector/segment-connector-linux-installer.zip",
+      "arn:aws:s3:::example-bucket/zn-segment-connector/segment-connector.sh",
+      "arn:aws:s3:::example-bucket/zn-segment-connector/enrollment.dat",
+    ]))
+    error_message = "The read policy must list only the installer zip, the script and the token object."
+  }
+
+  assert {
+    condition     = !anytrue([for r in jsondecode(output.instance_read_policy_json).Statement[0].Resource : endswith(r, "*")])
+    error_message = "The read policy must not use a wildcard resource."
   }
 
   assert {
@@ -208,6 +217,12 @@ run "uninstall_plan" {
     condition     = aws_ssm_association.install.targets[0].key == "InstanceIds"
     error_message = "Uninstall must still target InstanceIds."
   }
+
+  # The rendered script must be the uninstall version.
+  assert {
+    condition     = strcontains(aws_s3_object.script.content, "ACTION='uninstall'")
+    error_message = "With action uninstall the uploaded script must set ACTION='uninstall'."
+  }
 }
 
 # Test 6: URL mode. No zip is uploaded, and the document has no zip download or zip check.
@@ -215,14 +230,22 @@ run "url_only_plan" {
   command = plan
 
   variables {
-    installer_zip_local_path   = ""
-    installer_url              = "https://example.com/installer.zip"
-    installer_url_token_header = "Authorization"
+    installer_zip_local_path = ""
+    installer_url            = "https://example.com/installer.zip"
   }
 
   assert {
     condition     = length(aws_s3_object.installer) == 0
     error_message = "In URL mode Terraform must not upload the installer zip."
+  }
+
+  # In URL mode the instances do not read the installer zip from S3, so the policy must not list it.
+  assert {
+    condition = jsonencode(jsondecode(output.instance_read_policy_json).Statement[0].Resource) == jsonencode(tolist([
+      "arn:aws:s3:::example-bucket/zn-segment-connector/segment-connector.sh",
+      "arn:aws:s3:::example-bucket/zn-segment-connector/enrollment.dat",
+    ]))
+    error_message = "In URL mode the read policy must list only the script and the token object."
   }
 
   assert {
@@ -288,5 +311,70 @@ run "rejects_non_arn_kms_key" {
 
   expect_failures = [
     var.kms_key_id,
+  ]
+}
+
+# Test 10: an alias ARN is not a key ARN. IAM kms:Decrypt on an alias does not work, so reject it.
+run "rejects_alias_kms_arn" {
+  command = plan
+
+  variables {
+    kms_key_id = "arn:aws:kms:us-east-1:111122223333:alias/connector"
+  }
+
+  expect_failures = [
+    var.kms_key_id,
+  ]
+}
+
+# Test 11: output_s3_key_prefix allows PutObject under that prefix only, and sets the SSM output location.
+run "output_location_plan" {
+  command = plan
+
+  variables {
+    output_s3_key_prefix = "ssm-output/"
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.instance_read_policy_json).Statement[1].Action) == jsonencode(tolist(["s3:PutObject"]))
+    error_message = "With output_s3_key_prefix the policy must allow s3:PutObject."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.instance_read_policy_json).Statement[1].Resource) == jsonencode(tolist(["arn:aws:s3:::example-bucket/ssm-output/*"]))
+    error_message = "The output write permission must be limited to the output_s3_key_prefix folder."
+  }
+
+  assert {
+    condition     = length(aws_ssm_association.install.output_location) == 1 && aws_ssm_association.install.output_location[0].s3_key_prefix == "ssm-output/"
+    error_message = "The association must write its output to output_s3_key_prefix."
+  }
+}
+
+# Test 12: the IAM read policy is named after the document, so two module calls do not clash.
+run "policy_name_follows_document_name" {
+  command = plan
+
+  variables {
+    instance_role_name = "example-instance-role"
+    document_name      = "custom-connector-doc"
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.instance_read[0].name == "custom-connector-doc-read"
+    error_message = "The inline policy name must be document_name plus -read."
+  }
+}
+
+# Test 13: a document name too long for the IAM policy name must be rejected.
+run "rejects_long_document_name" {
+  command = plan
+
+  variables {
+    document_name = join("", [for i in range(123) : "a"])
+  }
+
+  expect_failures = [
+    var.document_name,
   ]
 }

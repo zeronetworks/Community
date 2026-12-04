@@ -11,8 +11,9 @@ output "document_name" {
 }
 
 output "script_sha256" {
-  description = "A fingerprint of the script text. Changes when the script changes."
+  description = "A fingerprint of the script text. Changes when the script changes. Marked sensitive, because it is derived from the install script."
   value       = module.script.script_sha256
+  sensitive   = true
 }
 
 output "instance_read_policy_json" {

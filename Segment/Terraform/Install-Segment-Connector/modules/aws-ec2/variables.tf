@@ -41,9 +41,10 @@ variable "kms_key_id" {
   type        = string
   default     = ""
 
+  # Key ARNs only. IAM kms:Decrypt on an alias ARN does not grant decrypt on the key.
   validation {
-    condition     = var.kms_key_id == "" || can(regex("^arn:[^:]+:kms:", var.kms_key_id))
-    error_message = "kms_key_id must be a KMS key ARN (arn:aws:kms:...) because it is used in an IAM policy."
+    condition     = var.kms_key_id == "" || can(regex("^arn:[^:]+:kms:[^:]+:[0-9]{12}:key/.+", var.kms_key_id))
+    error_message = "kms_key_id must be a KMS key ARN (arn:aws:kms:region:account:key/key-id). Alias ARNs (:alias/) are not accepted, use the key ARN."
   }
 }
 
@@ -82,9 +83,15 @@ variable "output_s3_key_prefix" {
 }
 
 variable "document_name" {
-  description = "The name of the SSM document. Must be unique in the AWS account and region. Change it if you deploy this module twice in the same account."
+  description = "The name of the SSM document. Must be unique in the AWS account and region. Change it if you deploy this module twice in the same account. The IAM read policy is named after it, with -read added."
   type        = string
   default     = "zn-segment-connector-install"
+
+  # The IAM policy name is this name plus "-read". IAM allows 128 characters at most.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{1,122}$", var.document_name))
+    error_message = "document_name must be 1 to 122 characters: letters, numbers, dot, dash and underscore only."
+  }
 }
 
 variable "installer_zip_local_path" {
@@ -166,17 +173,6 @@ variable "installer_url" {
   validation {
     condition     = !strcontains(var.installer_url, "'")
     error_message = "installer_url must not contain a single quote."
-  }
-}
-
-variable "installer_url_token_header" {
-  description = "Optional. The name of an HTTP header to send the enrollment token in when the instance downloads installer_url (for example Authorization). The token is sent to that host only. Leave empty to send no token."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.installer_url_token_header == "" || can(regex("^[A-Za-z0-9-]+$", var.installer_url_token_header))
-    error_message = "installer_url_token_header must be empty or a header name with only letters, numbers and dashes."
   }
 }
 

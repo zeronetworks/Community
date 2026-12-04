@@ -31,9 +31,8 @@ Set **exactly one** of these:
 
 If you set both, or neither, `terraform plan` fails with a clear message.
 
-With `installer_url`, the enrollment token is not sent unless you set
-`installer_url_token_header`. When you set it, the token is sent in that HTTP header
-to that host only. Redirects are not followed, so the URL must serve the zip directly.
+With `installer_url`, the instances download the zip directly. The enrollment token is
+not sent to that host.
 
 The token is never written into the SSM document. SSM documents cannot read
 SecureString parameters, so the token travels in an encrypted S3 file instead.
@@ -66,17 +65,18 @@ module "connector" {
 ```
 
 To have the instances download the installer instead of uploading it, replace
-`installer_zip_local_path` with a URL (and, if the host needs the token, a header name):
+`installer_zip_local_path` with a URL:
 
 ```hcl
-  installer_zip_local_path   = ""
-  installer_url              = "https://downloads.example.com/segment-connector-linux-installer.zip"
-  installer_url_token_header = "Authorization"
+  installer_zip_local_path = ""
+  installer_url            = "https://downloads.example.com/segment-connector-linux-installer.zip"
 ```
 
 To keep the token in Terraform instead, leave `token_s3_key` empty and set
 `token` (for example from a `TF_VAR_token` environment variable or a
-`*.tfvars` file that is not committed).
+`*.tfvars` file that is not committed). The `token` value is required even for
+`action = "uninstall"`, because the uninstaller needs it. The only exception is
+`token_s3_key`, which points to a token file you manage yourself.
 
 Example token file setup, before the first apply (only with `token_s3_key`):
 
@@ -95,13 +95,12 @@ aws s3 cp enrollment.dat s3://my-connector-bucket/zn-segment-connector/enrollmen
 | `bucket_name` | S3 bucket for the files. **Required.** | - |
 | `installer_zip_local_path` | Path on your computer to the installer zip. Set this OR `installer_url`. | `""` |
 | `installer_url` | `https://` URL the instances download the zip from. Set this OR `installer_zip_local_path`. | `""` |
-| `installer_url_token_header` | Header name to send the token in when downloading from `installer_url`. Letters, numbers and dashes only. Empty sends no token. | `""` |
-| `token` | Enrollment token. Sensitive. Used only when `token_s3_key` is empty. | `""` |
+| `token` | Enrollment token. Sensitive. Required unless `token_s3_key` is set, even for `uninstall`. | `""` |
 | `token_s3_key` | S3 key of a token file you uploaded yourself. Terraform then does not store the token. | `""` |
-| `key_prefix` | Folder prefix for the S3 files. Must end with `/`. | `zn-segment-connector/` |
-| `kms_key_id` | KMS key ARN (`arn:aws:kms:...`) for encrypting the S3 files. Empty means AES256. | `""` |
+| `key_prefix` | Folder prefix for the S3 files. Must end with `/`. Must be unique per module call in a bucket. | `zn-segment-connector/` |
+| `kms_key_id` | KMS **key** ARN (`arn:aws:kms:region:account:key/...`) for encrypting the S3 files. Alias ARNs are rejected. Empty means AES256. | `""` |
 | `instance_role_name` | IAM role to attach the read-only policy to. Empty means no attachment. | `""` |
-| `document_name` | SSM document name. Must be unique per account and region. | `zn-segment-connector-install` |
+| `document_name` | SSM document name. Must be unique per account and region. Up to 122 characters. The read policy is named `<document_name>-read`. | `zn-segment-connector-install` |
 | `execution_timeout_seconds` | Time limit for each SSM step. | `1800` |
 | `wait_for_success_timeout_seconds` | How long Terraform waits for SSM success before failing. | `1200` |
 | `output_s3_key_prefix` | Optional S3 folder in the same bucket for SSM command output. | `""` |
@@ -150,12 +149,15 @@ aws ssm list-command-invocations --details \
 - **The token is stored in the Terraform state** when `token_s3_key` is empty.
   Keep the state file private. Using `token_s3_key` avoids this.
 - The token is encrypted in S3 (AES256, or your KMS key if you set `kms_key_id`).
-- The token file is deleted by the script after it is read.
-- The IAM policy only allows reading the connector files under `key_prefix`
-  (and the token key, if you set `token_s3_key`).
-- `installer_url_token_header` sends the token to the host in `installer_url`.
-  Only use a host you trust, and use HTTPS.
-- `kms_key_id` must be a key ARN, because it is used in an IAM policy.
+- The script deletes only the **local** copy of the token file, and only if the run
+  step is reached. The **S3 object stays readable** until you delete it. The instance
+  role can still read it with the policy below. To remove it, either add a bucket
+  lifecycle rule that expires the token object, or keep the token in your own object
+  (`token_s3_key`) that you manage and delete yourself.
+- The IAM policy allows `s3:GetObject` only on the exact objects the instances
+  download: the script, the token, and (in zip mode) the installer zip. It does not
+  allow the rest of `key_prefix`.
+- `kms_key_id` must be a key ARN, not an alias ARN, because it is used in an IAM policy.
   With a customer-managed key, the **key policy** must also allow the instance role
   `kms:Decrypt` on that key. The IAM policy alone is not enough.
 
@@ -169,7 +171,14 @@ before you allow provider v6.
 
 - Changing `action`, `reinstall_trigger`, the token, the installer zip or the
   script causes SSM to run the document again on all listed instances.
+- With `token_s3_key` set, the re-run value is the constant `external:<key>`.
+  Rotating the token file you uploaded does not run the installer again. To force
+  a run, use a new `token_s3_key` (a new key) or change `reinstall_trigger`.
 - The SSM document name must be unique per account and region.
+- If two module calls share a bucket, set a different `key_prefix` (or `token_s3_key`)
+  for each. If they share an instance role, set a different `document_name` for each,
+  because the read policy is named after it. Each call needs its own unique
+  `key_prefix` and `document_name`.
 - If an instance is not managed by SSM, the association fails and the apply
   fails after `wait_for_success_timeout_seconds`.
 - Uploading a KMS-encrypted output to S3 needs more permissions than this policy grants.
@@ -179,8 +188,9 @@ before you allow provider v6.
 
 The tests use a fake AWS provider, so no AWS account is needed. They check the
 step order, the download addresses, the encryption, the association targets, that the
-token is not in the document, that the IAM policy is limited to the key prefix, and
-that exactly one installer source is set. They also cover URL mode.
+token is not in the document, that the IAM policy allows only the exact connector
+objects, and that exactly one installer source is set. They also cover URL mode,
+uninstall, output location, the KMS key ARN rule and the policy name.
 
 ```bash
 cd modules/aws-ec2

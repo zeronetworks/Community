@@ -56,7 +56,9 @@ locals {
 
   # A fingerprint of the token. Used to detect token changes without storing the token itself.
   # It is only a fingerprint, so changing the token value forces a new run.
-  token_version = var.token_s3_key != "" ? "external:${var.token_s3_key}" : nonsensitive(sha256(var.token))
+  # It stays sensitive, so plan output hides it. With token_s3_key set, the value is the
+  # constant "external:<key>", so rotating the external token does not force a new run.
+  token_version = var.token_s3_key != "" ? "external:${var.token_s3_key}" : sha256(var.token)
 
   # ----- The SSM document steps -----
 
@@ -140,11 +142,14 @@ locals {
 
   s3_arn_prefix = "arn:${data.aws_partition.current.partition}:s3:::${var.bucket_name}"
 
-  # The instances may read the files under the key prefix.
-  # If the token was uploaded outside Terraform, its exact key is allowed too.
+  # The instances may read only the exact objects they download: the script, the token
+  # (uploaded by Terraform, or the token_s3_key you set) and, in zip mode, the installer.
   read_resources = concat(
-    ["${local.s3_arn_prefix}/${var.key_prefix}*"],
-    var.token_s3_key == "" ? [] : ["${local.s3_arn_prefix}/${var.token_s3_key}"],
+    local.use_zip ? ["${local.s3_arn_prefix}/${local.installer_key}"] : [],
+    [
+      "${local.s3_arn_prefix}/${local.script_key}",
+      "${local.s3_arn_prefix}/${local.token_key}",
+    ],
   )
 
   policy_statements = concat(
@@ -191,27 +196,26 @@ module "script" {
   installer_zip_path = local.use_zip ? local.installer_file : "segment-connector-linux-installer.zip"
 
   # Shared options, passed straight through.
-  action                     = var.action
-  staging_dir                = var.staging_dir
-  identity_file              = var.identity_file
-  run_as                     = var.run_as
-  force                      = var.force
-  installer_url              = var.installer_url
-  installer_url_token_header = var.installer_url_token_header
-  asset_id                   = var.asset_id
-  asset_name                 = var.asset_name
-  allow_create               = var.allow_create
-  use_fqdn                   = var.use_fqdn
-  use_static_ip              = var.use_static_ip
-  installer_env              = var.installer_env
-  download_timeout           = var.download_timeout
-  trace                      = var.trace
-  log_to_console             = var.log_to_console
-  report_version             = var.report_version
-  verify_connection          = var.verify_connection
-  verify_timeout             = var.verify_timeout
-  verify_strict              = var.verify_strict
-  log_file                   = var.log_file
+  action            = var.action
+  staging_dir       = var.staging_dir
+  identity_file     = var.identity_file
+  run_as            = var.run_as
+  force             = var.force
+  installer_url     = var.installer_url
+  asset_id          = var.asset_id
+  asset_name        = var.asset_name
+  allow_create      = var.allow_create
+  use_fqdn          = var.use_fqdn
+  use_static_ip     = var.use_static_ip
+  installer_env     = var.installer_env
+  download_timeout  = var.download_timeout
+  trace             = var.trace
+  log_to_console    = var.log_to_console
+  report_version    = var.report_version
+  verify_connection = var.verify_connection
+  verify_timeout    = var.verify_timeout
+  verify_strict     = var.verify_strict
+  log_file          = var.log_file
 
   # Any non-empty reinstall trigger means "reinstall".
   reinstall = var.reinstall_trigger != ""
@@ -335,6 +339,14 @@ resource "aws_ssm_association" "install" {
   # Wait this long for SSM to report success, then fail the apply if it did not.
   wait_for_success_timeout_seconds = var.wait_for_success_timeout_seconds
 
+  # The files and the read policy must exist before SSM runs the document on the instances.
+  depends_on = [
+    aws_s3_object.installer,
+    aws_s3_object.script,
+    aws_s3_object.token,
+    aws_iam_role_policy.instance_read,
+  ]
+
   # Optional: save the command output to S3.
   dynamic "output_location" {
     for_each = var.output_s3_key_prefix == "" ? [] : [1]
@@ -365,7 +377,8 @@ locals {
 resource "aws_iam_role_policy" "instance_read" {
   count = var.instance_role_name == "" ? 0 : 1
 
-  name   = "zn-segment-connector-read"
+  # Named after the document, so two module calls in one account do not share a name.
+  name   = "${var.document_name}-read"
   role   = var.instance_role_name
   policy = local.instance_read_policy_json
 }
