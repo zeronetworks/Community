@@ -41,11 +41,14 @@ data "aws_ami" "ubuntu" {
 module "script" {
   source = "../../modules/segment-connector-script"
 
-  action                     = "install"
-  token_source               = "embedded"
-  token                      = var.token
-  installer_url              = var.installer_url
-  installer_url_token_header = var.installer_url_token_header
+  action           = var.action
+  force            = var.force
+  trace            = var.trace
+  download_timeout = var.download_timeout
+  reinstall        = var.reinstall
+  token_source     = "embedded"
+  token            = var.token
+  installer_url    = var.installer_url
 
   allow_create  = var.allow_create
   use_fqdn      = var.use_fqdn
@@ -60,7 +63,9 @@ resource "aws_instance" "vm" {
   instance_type = var.instance_type
 
   # The script with the token inside it. Anyone who can read the instance's user data can read the token.
-  user_data = module.script.user_data
+  # The script is about 35 KB raw, but EC2 user data is limited to 16 KB. So it is sent gzipped and
+  # base64 encoded. Cloud-init detects the gzip data on its own.
+  user_data_base64 = base64gzip(module.script.user_data)
 
   tags = {
     Name = var.instance_name

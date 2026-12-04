@@ -40,11 +40,33 @@ It creates no IAM role and no S3 bucket. The zip is fetched from `installer_url`
 
 5. Wait a few minutes for the first boot. Then check the log on the instance, `/var/log/zn-segment-connector-terraform.log`, or the installer logs described in the [project README](../../README.md#troubleshooting).
 
+## Inputs
+
+Set these in `terraform.tfvars`, copied from `terraform.tfvars.example`. Secrets are never in that file. Set them with the `TF_VAR_` variables named in the table, as in the steps above.
+
+| Name | Required | Default | Description |
+|---|---|---|---|
+| `region` | yes | none | AWS region for the instance, for example us-east-1. |
+| `instance_name` | yes | none | Name tag for the test instance. |
+| `instance_type` | no | `"t3.micro"` | EC2 instance type. t3.micro is small and low cost. |
+| `installer_url` | yes | none | https:// link to the installer zip that the instance can download at first boot. |
+| `token` | yes | none | Installation token from the Zero Networks portal. Set it with TF_VAR_token, never in a tfvars file. It ends up in the user data. |
+| `allow_create` | no | `true` | Let the portal create a new asset for this instance. |
+| `asset_name` | no | `""` | Optional display name override for the new asset. Needs allow_create. |
+| `use_fqdn` | no | `false` | Enroll by the VM's own FQDN, found on the VM (hostname -f). Needs allow_create. |
+| `use_static_ip` | no | `false` | Enroll by static IP; the asset name is the VM's hostname. Needs allow_create. |
+| `run_as` | no | `"zn-user"` | Account the connector runs as: zn-user or root. |
+| `action` | no | `"install"` | "install" to install the connector, or "uninstall" to remove it. The token is still required for uninstall. |
+| `force` | no | `false` | Pass -force to the installer. Used to replace an existing asset ID, and on uninstall. |
+| `trace` | no | `false` | Turn on installer trace logging. |
+| `download_timeout` | no | `""` | How long the installer may take to download its package. A number is in seconds, such as "600". A Go duration such as "10m" also works. Empty uses the installer default. |
+| `reinstall` | no | `false` | Run the installer again even when the connector is already installed. |
+
 ## Notes
 
 - `installer_url` is written into the user data too. A pre-signed URL is a live secret until it expires.
-- If you set `installer_url_token_header` (for example `Authorization`), its value is the install token. That value lands in the user data in plain text, just like the token itself. The header makes the token go to the host in `installer_url`, so use a server you trust. Redirects are not followed in that mode. This example is still not recommended for production.
 - Cloud-init runs the script once, at first boot. If it fails, you cannot re-run it from Terraform. Connect to the instance and run the script again by hand, or replace the instance.
-- The user data has a size limit (16 KB for EC2). The rendered script is close to that limit. If `apply` says the user data is too large, use the SSM example instead.
+- The rendered script is about 35 KB raw. EC2 user data is limited to 16 KB, so the example sends the script gzipped and base64 encoded (`user_data_base64 = base64gzip(...)`). That comes to about 15 KB, close to the limit. Cloud-init detects the gzip data. If the script grows past 16 KB gzipped, `apply` fails. Then use the SSM example instead.
+- Uninstall: set `action = "uninstall"` and apply, as in the other examples. The token is still required. But this example runs the script only once, at first boot, so the change does not uninstall a running instance. The same applies to `reinstall`. To remove the connector here, run the uninstall script on the instance by hand, or use the Azure or SSM example, which can run the uninstall action.
 - Terraform stores the user data, including the token, in the state. Protect the state (see the [project README](../../README.md#security-notes)).
 - Nothing in this example has been run against a real AWS account yet. See the [caveats](../../README.md#caveats-and-testing-status).

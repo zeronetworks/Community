@@ -78,13 +78,14 @@ locals {
 module "script" {
   source = "../../modules/segment-connector-script"
 
-  action        = "install"
-  token_source  = "embedded"
-  token         = var.token
-  installer_url = local.installer_url
-
-  # A signed portal link must not get an extra header, so the token header is used only with your own installer_url.
-  installer_url_token_header = var.installer_url == "" ? "" : var.installer_url_token_header
+  action           = var.action
+  force            = var.force
+  trace            = var.trace
+  download_timeout = var.download_timeout
+  reinstall        = var.reinstall
+  token_source     = "embedded"
+  token            = var.token
+  installer_url    = local.installer_url
 
   allow_create  = var.allow_create
   use_fqdn      = var.use_fqdn

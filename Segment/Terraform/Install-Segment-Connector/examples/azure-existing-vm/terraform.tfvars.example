@@ -19,8 +19,6 @@ storage_container_name      = "segment-connector"
 
 # Option B: the VM downloads the zip from your own https:// link. Nothing is uploaded.
 # installer_url = "https://your-server.example.com/segment-connector-linux-installer-X.Y.Z.W.zip"
-# Optional, with option B only. The install token is sent as this header's value. Leave out for no header.
-# installer_url_token_header = "Authorization"
 
 # Enrollment. For a host already in the portal, leave these as they are.
 # use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
@@ -32,3 +30,9 @@ use_static_ip = false
 # Other options.
 run_as            = "zn-user"
 reinstall_trigger = ""
+
+# Install options.
+# action = "install"         # "install" (default), or "uninstall" to remove the connector. See README.md.
+# force = false              # Pass -force to the installer. Used to replace an existing asset ID, and on uninstall.
+# trace = false              # Turn on installer trace logging.
+# download_timeout = ""      # How long the download may take, for example "600" (seconds) or "10m". Empty uses the default.

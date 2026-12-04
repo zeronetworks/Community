@@ -38,16 +38,21 @@ module "segment_connector" {
 
   # The installer: set exactly one of installer_zip_local_path (uploaded from your computer)
   # or installer_url (the VM downloads the zip itself). The token is from the portal.
-  installer_zip_local_path   = var.installer_zip_local_path
-  installer_url              = var.installer_url
-  installer_url_token_header = var.installer_url_token_header
-  token                      = var.token
+  installer_zip_local_path = var.installer_zip_local_path
+  installer_url            = var.installer_url
+  token                    = var.token
 
   # Enrollment options. Leave them at the defaults for a host already in the portal.
   allow_create  = var.allow_create
   use_fqdn      = var.use_fqdn
   asset_name    = var.asset_name
   use_static_ip = var.use_static_ip
+
+  # Install options.
+  action           = var.action
+  force            = var.force
+  trace            = var.trace
+  download_timeout = var.download_timeout
 
   # Other options.
   run_as            = var.run_as

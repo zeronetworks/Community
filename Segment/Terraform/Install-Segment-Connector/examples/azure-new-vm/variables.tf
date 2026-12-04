@@ -59,12 +59,6 @@ variable "installer_url" {
   default     = ""
 }
 
-variable "installer_url_token_header" {
-  description = "Header the VM uses to send the install token when it downloads installer_url, for example Authorization. Empty sends no token. Needs installer_url. Only use a server you trust."
-  type        = string
-  default     = ""
-}
-
 variable "token" {
   description = "Installation token from the Zero Networks portal. Set it with TF_VAR_token, never in a tfvars file."
   type        = string
@@ -94,6 +88,36 @@ variable "use_static_ip" {
   description = "Enroll by static IP; the asset name is the VM's hostname. Needs allow_create."
   type        = bool
   default     = false
+}
+
+# Install options. Uninstall needs the token too.
+variable "action" {
+  description = "\"install\" to install the connector, or \"uninstall\" to remove it. The token is still required for uninstall."
+  type        = string
+  default     = "install"
+
+  validation {
+    condition     = contains(["install", "uninstall"], var.action)
+    error_message = "action must be \"install\" or \"uninstall\"."
+  }
+}
+
+variable "force" {
+  description = "Pass -force to the installer. Used to replace an existing asset ID, and on uninstall."
+  type        = bool
+  default     = false
+}
+
+variable "trace" {
+  description = "Turn on installer trace logging."
+  type        = bool
+  default     = false
+}
+
+variable "download_timeout" {
+  description = "How long the installer may take to download its package. A number is in seconds, such as \"600\". A Go duration such as \"10m\" also works. Empty uses the installer default."
+  type        = string
+  default     = ""
 }
 
 # Other options.

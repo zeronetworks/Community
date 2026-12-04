@@ -9,10 +9,6 @@ instance_type = "t3.micro"
 # A link the instance can download the zip from, without a login. Pre-signed URL, https only.
 installer_url = "https://example-bucket.s3.amazonaws.com/segment-connector-linux-installer-X.Y.Z.W.zip?X-Amz-Expires=3600&..."
 
-# Optional. The install token is sent as this header's value when the instance downloads installer_url.
-# Empty means no header. The header value is the token, so it lands in the user data in plain text too.
-installer_url_token_header = ""
-
 # Enrollment. A new instance is not in the portal yet.
 # use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
 allow_create  = true
@@ -21,3 +17,10 @@ asset_name    = "connector-userdata-test"
 use_static_ip = false
 
 run_as = "zn-user"
+
+# Install options.
+# action = "install"         # "install" (default), or "uninstall" to remove the connector. See README.md.
+# force = false              # Pass -force to the installer. Used to replace an existing asset ID, and on uninstall.
+# trace = false              # Turn on installer trace logging.
+# download_timeout = ""      # How long the download may take, for example "600" (seconds) or "10m". Empty uses the default.
+# reinstall = false          # Run the installer again even when the connector is already installed.

@@ -28,13 +28,6 @@ variable "installer_url" {
   }
 }
 
-# Optional. The header value is the install token, so it ends up in the user data in plain text too.
-variable "installer_url_token_header" {
-  description = "Header the instance uses to send the install token when it downloads installer_url, for example Authorization. Empty sends no token. The token then lands in the user data in plain text, just like the token itself."
-  type        = string
-  default     = ""
-}
-
 variable "token" {
   description = "Installation token from the Zero Networks portal. Set it with TF_VAR_token, never in a tfvars file. It ends up in the user data."
   type        = string
@@ -70,4 +63,40 @@ variable "run_as" {
   description = "Account the connector runs as: zn-user or root."
   type        = string
   default     = "zn-user"
+}
+
+# Install options. Uninstall is only useful with a path that runs the script again (see the README).
+variable "action" {
+  description = "\"install\" to install the connector, or \"uninstall\" to remove it. The token is still required for uninstall."
+  type        = string
+  default     = "install"
+
+  validation {
+    condition     = contains(["install", "uninstall"], var.action)
+    error_message = "action must be \"install\" or \"uninstall\"."
+  }
+}
+
+variable "force" {
+  description = "Pass -force to the installer. Used to replace an existing asset ID, and on uninstall."
+  type        = bool
+  default     = false
+}
+
+variable "trace" {
+  description = "Turn on installer trace logging."
+  type        = bool
+  default     = false
+}
+
+variable "download_timeout" {
+  description = "How long the installer may take to download its package. A number is in seconds, such as \"600\". A Go duration such as \"10m\" also works. Empty uses the installer default."
+  type        = string
+  default     = ""
+}
+
+variable "reinstall" {
+  description = "Run the installer again even when the connector is already installed."
+  type        = bool
+  default     = false
 }
