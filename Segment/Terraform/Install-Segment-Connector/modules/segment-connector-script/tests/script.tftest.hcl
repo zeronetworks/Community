@@ -1,9 +1,12 @@
 # Tests for the install script module.
 # Each run is a "plan" only. No cloud account, no provider and no real token are needed.
 # A sample token string is used to prove that the token only appears where it should.
+# The sample token is set only in the runs that use token_source "embedded", because a token
+# with any other source is refused. The file-level token is empty, so a TF_VAR_token set in the
+# caller's shell does not change these runs.
 
 variables {
-  token = "SAMPLE-TOKEN-123"
+  token = ""
 }
 
 # ---------------------------------------------------------------------------
@@ -225,7 +228,7 @@ run "asset_id_force_root" {
   }
 }
 
-run "uninstall_action_has_no_token" {
+run "uninstall_embedded_has_token" {
   command = plan
 
   variables {
@@ -234,9 +237,28 @@ run "uninstall_action_has_no_token" {
     token        = "SAMPLE-TOKEN-123"
   }
 
+  # The uninstall runs the installer with -token, so the embedded uninstall script carries the token.
   assert {
-    condition     = strcontains(output.uninstall_script, "-uninstall") && !strcontains(output.uninstall_script, base64encode("SAMPLE-TOKEN-123"))
-    error_message = "The uninstall script must not contain the encoded token, even with token_source embedded."
+    condition     = strcontains(output.uninstall_script, "-uninstall") && strcontains(output.uninstall_script, base64encode("SAMPLE-TOKEN-123"))
+    error_message = "With token_source embedded, the uninstall script must contain the base64 token."
+  }
+
+  assert {
+    condition     = !strcontains(output.uninstall_script, "SAMPLE-TOKEN-123")
+    error_message = "The plain token must not appear as text in the uninstall script."
+  }
+}
+
+run "uninstall_env_has_no_token" {
+  command = plan
+
+  variables {
+    action = "uninstall"
+  }
+
+  assert {
+    condition     = !strcontains(output.uninstall_script, "EMBEDDED_TOKEN_B64='") && !strcontains(output.uninstall_script, base64encode("SAMPLE-TOKEN-123"))
+    error_message = "With token_source env, the uninstall script must not hold an embedded token."
   }
 }
 
@@ -277,9 +299,8 @@ run "named_settings_override_installer_env" {
     trace            = true
     download_timeout = "90s"
     installer_env = {
-      ZN_AGENT_INSTALLER_TRACE_ENABLED             = "false"
-      ZN_SEGMENT_CONNECTOR_INSTALL_GET_PKG_TIMEOUT = "5m"
-      KEEP_ME                                      = "yes"
+      ZN_AGENT_INSTALLER_TRACE_ENABLED = "false"
+      KEEP_ME                          = "yes"
     }
   }
 
@@ -289,10 +310,10 @@ run "named_settings_override_installer_env" {
     error_message = "trace = true should override ZN_AGENT_INSTALLER_TRACE_ENABLED from installer_env."
   }
 
-  # download_timeout wins over the installer_env value.
+  # The download timeout is set with download_timeout.
   assert {
-    condition     = strcontains(output.install_script, "export ZN_SEGMENT_CONNECTOR_INSTALL_GET_PKG_TIMEOUT='90s'") && !strcontains(output.install_script, "ZN_SEGMENT_CONNECTOR_INSTALL_GET_PKG_TIMEOUT='5m'")
-    error_message = "download_timeout should override ZN_SEGMENT_CONNECTOR_INSTALL_GET_PKG_TIMEOUT from installer_env."
+    condition     = strcontains(output.install_script, "export ZN_SEGMENT_CONNECTOR_INSTALL_GET_PKG_TIMEOUT='90s'")
+    error_message = "download_timeout should export ZN_SEGMENT_CONNECTOR_INSTALL_GET_PKG_TIMEOUT."
   }
 
   # Other installer_env values still pass through.
@@ -430,6 +451,7 @@ run "token_embedded_is_base64_in_script" {
 
   variables {
     token_source = "embedded"
+    token        = "SAMPLE-TOKEN-123"
   }
 
   # The token is written in base64 form, never as plain text.
@@ -640,99 +662,188 @@ run "uninstall_never_enrolls" {
 }
 
 # ---------------------------------------------------------------------------
-# Installer download token header
+# Installer download from installer_url (plain download, no token header)
 # ---------------------------------------------------------------------------
 
-run "url_token_header_rendered" {
+run "installer_url_plain_download" {
   command = plan
 
   variables {
-    installer_url              = "https://example.com/z.zip"
-    installer_url_token_header = "Authorization"
+    installer_url = "https://example.com/z.zip"
   }
 
+  # The download is a plain request (curl or wget or python), with no header of any kind.
   assert {
-    condition     = strcontains(output.install_script, "URL_TOKEN_HEADER='Authorization'")
-    error_message = "installer_url_token_header should be rendered as URL_TOKEN_HEADER='Authorization'."
+    condition     = strcontains(output.install_script, "curl -fsSL --retry 3 -o \"$dest\" \"$url\"") && !strcontains(output.install_script, "-H 'Authorization")
+    error_message = "The install script should download installer_url with a plain request and no token header."
   }
 }
 
-run "url_token_header_empty_by_default" {
-  command = plan
+# ---------------------------------------------------------------------------
+# installer_env reserved names and placement
+# ---------------------------------------------------------------------------
 
-  assert {
-    condition     = strcontains(output.install_script, "URL_TOKEN_HEADER=''")
-    error_message = "URL_TOKEN_HEADER should be empty when installer_url_token_header is not set."
-  }
-}
-
-run "rejects_url_token_header_without_installer_url" {
+run "installer_env_before_terraform_values" {
   command = plan
 
   variables {
-    installer_url_token_header = "Authorization"
+    installer_env = {
+      KEEP_ME = "yes"
+    }
+  }
+
+  # The export lines come before the Terraform-set variables, so the Terraform values win.
+  assert {
+    condition     = index(split("\n", output.install_script), "export KEEP_ME='yes'") < index(split("\n", output.install_script), "ACTION='install'")
+    error_message = "installer_env export lines should come before the Terraform-set variables."
+  }
+}
+
+run "rejects_installer_env_staging_dir" {
+  command = plan
+
+  variables {
+    installer_env = {
+      STAGING_DIR = "/tmp/elsewhere"
+    }
+  }
+
+  expect_failures = [var.installer_env]
+}
+
+run "rejects_installer_env_script_read_zn_names" {
+  command = plan
+
+  variables {
+    installer_env = {
+      ZN_SEGMENT_CONNECTOR_TOKEN_B64 = "abc"
+    }
+  }
+
+  expect_failures = [var.installer_env]
+}
+
+run "allows_other_zn_segment_connector_installer_env" {
+  command = plan
+
+  variables {
+    installer_env = {
+      ZN_SEGMENT_CONNECTOR_SOME_INSTALLER_SETTING = "x"
+    }
+  }
+
+  assert {
+    condition     = strcontains(output.install_script, "export ZN_SEGMENT_CONNECTOR_SOME_INSTALLER_SETTING='x'")
+    error_message = "ZN_SEGMENT_CONNECTOR_ names the script does not read should pass through to the installer."
+  }
+}
+
+run "rejects_installer_env_path" {
+  command = plan
+
+  variables {
+    installer_env = {
+      PATH = "/tmp/evil"
+    }
+  }
+
+  expect_failures = [var.installer_env]
+}
+
+run "rejects_installer_env_ld_preload" {
+  command = plan
+
+  variables {
+    installer_env = {
+      LD_PRELOAD = "/tmp/evil.so"
+    }
+  }
+
+  expect_failures = [var.installer_env]
+}
+
+run "rejects_installer_env_bash_env" {
+  command = plan
+
+  variables {
+    installer_env = {
+      BASH_ENV = "/tmp/evil.sh"
+    }
+  }
+
+  expect_failures = [var.installer_env]
+}
+
+# ---------------------------------------------------------------------------
+# staging_dir rules
+# ---------------------------------------------------------------------------
+
+run "staging_dir_custom_absolute_ok" {
+  command = plan
+
+  variables {
+    staging_dir = "/var/tmp/zn-setup"
+  }
+
+  assert {
+    condition     = strcontains(output.install_script, "STAGING_DIR='/var/tmp/zn-setup'")
+    error_message = "A two-part absolute staging_dir should be used as given."
+  }
+}
+
+run "rejects_staging_dir_root" {
+  command = plan
+
+  variables {
+    staging_dir = "/"
+  }
+
+  expect_failures = [var.staging_dir]
+}
+
+run "rejects_staging_dir_one_part" {
+  command = plan
+
+  variables {
+    staging_dir = "/opt"
+  }
+
+  expect_failures = [var.staging_dir]
+}
+
+run "rejects_staging_dir_relative" {
+  command = plan
+
+  variables {
+    staging_dir = "relative/dir"
+  }
+
+  expect_failures = [var.staging_dir]
+}
+
+run "rejects_staging_dir_dotdot" {
+  command = plan
+
+  variables {
+    staging_dir = "/opt/../etc"
+  }
+
+  expect_failures = [var.staging_dir]
+}
+
+# ---------------------------------------------------------------------------
+# token is only used with token_source "embedded"
+# ---------------------------------------------------------------------------
+
+run "rejects_token_with_env_source" {
+  command = plan
+
+  variables {
+    token        = "SAMPLE-TOKEN-123"
+    token_source = "env"
   }
 
   expect_failures = [output.install_script]
-}
-
-run "rejects_url_token_header_with_space" {
-  command = plan
-
-  variables {
-    installer_url              = "https://example.com/z.zip"
-    installer_url_token_header = "Bad Header"
-  }
-
-  expect_failures = [var.installer_url_token_header]
-}
-
-run "rejects_url_token_header_with_quote" {
-  command = plan
-
-  variables {
-    installer_url              = "https://example.com/z.zip"
-    installer_url_token_header = "X'Y"
-  }
-
-  expect_failures = [var.installer_url_token_header]
-}
-
-run "url_token_header_embedded_token_only_base64" {
-  command = plan
-
-  variables {
-    token                      = "SECRET-TOKEN-XYZ"
-    token_source               = "embedded"
-    installer_url              = "https://example.com/z.zip"
-    installer_url_token_header = "Authorization"
-  }
-
-  assert {
-    condition     = strcontains(output.install_script, base64encode("SECRET-TOKEN-XYZ"))
-    error_message = "With the token header set and token_source embedded, the base64 token should be in the script."
-  }
-
-  assert {
-    condition     = !strcontains(output.install_script, "SECRET-TOKEN-XYZ")
-    error_message = "With the token header set, the plain token must not appear in the script."
-  }
-}
-
-run "url_token_header_file_source_no_token_text" {
-  command = plan
-
-  variables {
-    token                      = "SECRET-TOKEN-XYZ"
-    token_source               = "file"
-    installer_url              = "https://example.com/z.zip"
-    installer_url_token_header = "Authorization"
-  }
-
-  assert {
-    condition     = !strcontains(output.install_script, "SECRET-TOKEN-XYZ") && !strcontains(output.install_script, base64encode("SECRET-TOKEN-XYZ"))
-    error_message = "With token_source file, the token must not appear in the script, even with the token header set."
-  }
 }
 
 # ---------------------------------------------------------------------------

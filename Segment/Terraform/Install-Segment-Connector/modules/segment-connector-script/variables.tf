@@ -103,30 +103,21 @@ variable "installer_url" {
   }
 }
 
-variable "installer_url_token_header" {
-  description = <<-EOT
-    Name of an HTTP header that carries the install token when the host downloads the zip from
-    installer_url. For example "Authorization" sends the token as the value of that header.
-    Leave empty to send no token. Needs installer_url. The token is sent only to the host in
-    installer_url, and redirects are not followed, so the token is never sent to another host.
-  EOT
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9-]*$", var.installer_url_token_header))
-    error_message = "installer_url_token_header must be empty or an HTTP header name made of letters, digits and hyphens (no spaces or quotes)."
-  }
-}
-
 variable "staging_dir" {
-  description = "Folder on the host where the installer zip is unpacked and the installer runs from."
+  description = <<-EOT
+    Folder on the host where the installer zip is unpacked and the installer runs from.
+    Must be an absolute path with at least two parts (for example /opt/zn-segment-connector-setup).
+    The script deletes this folder on uninstall, so do not point it at a shared folder.
+  EOT
   type        = string
   default     = "/opt/zn-segment-connector-setup"
 
   validation {
-    condition     = !strcontains(var.staging_dir, "'")
-    error_message = "staging_dir must not contain a single quote (')."
+    condition = (
+      can(regex("^/[^/']+/[^']+$", var.staging_dir)) &&
+      !contains(split("/", var.staging_dir), "..")
+    )
+    error_message = "staging_dir must be an absolute path with at least two parts (for example /opt/zn-segment-connector-setup), with no \"..\" part and no single quote (')."
   }
 }
 
@@ -212,6 +203,30 @@ variable "installer_env" {
   validation {
     condition     = alltrue([for name in keys(var.installer_env) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))])
     error_message = "Every installer_env name must start with a letter or underscore and contain only letters, digits and underscores."
+  }
+
+  # Names the script uses itself. An entry with one of these names would overwrite a script
+  # value or change how the script runs, so they are refused. The rule: no name in the list
+  # below, no name that starts with LD_ or BASH_, and none of the ZN_SEGMENT_CONNECTOR_ names the
+  # script reads (INSTALLER_ZIP, RESULT, TOKEN, TOKEN_B64). Other ZN_SEGMENT_CONNECTOR_ names are
+  # passed to the installer.
+  validation {
+    condition = alltrue([
+      for name in keys(var.installer_env) :
+      !contains([
+        "ACTION", "STAGING_DIR", "IDENTITY_FILE", "INSTALLER_URL", "INSTALLER_ZIP_PATH",
+        "TOKEN_SOURCE", "TOKEN_FILE", "KV_NAME", "KV_SECRET", "MI_CLIENT_ID", "REINSTALL",
+        "REPORT_VERSION", "VERIFY_CONNECTION", "VERIFY_TIMEOUT", "VERIFY_STRICT", "LOG_FILE",
+        "ENROLL_MODE", "ASSET_NAME", "EMBEDDED_TOKEN_B64", "CONNECTOR_LOG", "INSTALLER_LOG",
+        "INSTALLER_NAME", "SCRIPT_DIR", "PY", "RESULT_STATE", "VERSION", "CONNECTION_STATE",
+        "BIN", "TOKEN", "SINCE", "ZIP_FILE", "ZIP_DOWNLOADED", "ENROLL_ARGS", "HOST_FQDN",
+        "HOST_NAME", "HOST_SOURCE", "PATH", "IFS", "ENV", "SHELL",
+        "ZN_SEGMENT_CONNECTOR_INSTALLER_ZIP", "ZN_SEGMENT_CONNECTOR_RESULT",
+        "ZN_SEGMENT_CONNECTOR_TOKEN", "ZN_SEGMENT_CONNECTOR_TOKEN_B64",
+      ], name) &&
+      !can(regex("^(LD_|BASH_)", name))
+    ])
+    error_message = "installer_env cannot use a name the script uses itself: its own shell variables (ACTION, STAGING_DIR, TOKEN, VERSION and the like), PATH, IFS, ENV, SHELL, a name that starts with LD_ or BASH_, or the script's own ZN_SEGMENT_CONNECTOR_INSTALLER_ZIP, ZN_SEGMENT_CONNECTOR_RESULT, ZN_SEGMENT_CONNECTOR_TOKEN and ZN_SEGMENT_CONNECTOR_TOKEN_B64. Use the named inputs instead (for example download_timeout, trace or log_to_console)."
   }
 }
 

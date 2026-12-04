@@ -34,16 +34,17 @@ output "install_script" {
     error_message = "token_source \"embedded\" needs a non-empty token."
   }
 
-  # The token header is only sent when the installer is downloaded from installer_url.
+  # The token is only used with the embedded source. Other sources read the token on the host.
   precondition {
-    condition     = var.installer_url_token_header == "" || var.installer_url != ""
-    error_message = "installer_url_token_header needs installer_url. The token header is only sent when the installer is downloaded from a URL."
+    condition     = var.token == "" || var.token_source == "embedded"
+    error_message = "token is only used when token_source is \"embedded\". Remove token, or set token_source = \"embedded\"."
   }
 }
 
 output "uninstall_script" {
-  description = "The bash script that removes the Segment Connector. It never contains the token."
+  description = "The bash script that removes the Segment Connector. It contains the token only when token_source is \"embedded\". Always marked sensitive, for the same reason as install_script."
   value       = local.uninstall_script
+  sensitive   = true
 }
 
 output "user_data" {
@@ -53,7 +54,7 @@ output "user_data" {
 }
 
 output "install_args" {
-  description = "The arguments passed to the installer on install, before quoting. Values found on the host at run time are shown as <host-fqdn> and <host-hostname>. Never contains the token."
+  description = "The arguments passed to the installer on install, before quoting. Values found on the host at run time are shown as <host-fqdn> and <host-hostname>. These flags never hold the token; the script passes the token to the installer separately with -token."
   value       = local.install_args
 }
 

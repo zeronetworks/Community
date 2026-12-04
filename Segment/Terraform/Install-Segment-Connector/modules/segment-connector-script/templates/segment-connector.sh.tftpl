@@ -20,6 +20,13 @@ set -u
 # Files and folders created by this script are readable by root only.
 umask 077
 
+# Environment settings for the installer (for example trace or log output switches).
+# These are exported BEFORE the values below are set, so the values set by Terraform win.
+# installer_env cannot use the names of the shell variables in this script (see variables.tf).
+%{ for l in env_lines ~}
+${l}
+%{ endfor ~}
+
 # ---------------------------------------------------------------------------
 # Values from Terraform
 # ---------------------------------------------------------------------------
@@ -27,7 +34,6 @@ ACTION='${action}'
 STAGING_DIR='${staging_dir}'
 IDENTITY_FILE='${identity_file}'
 INSTALLER_URL='${installer_url}'
-URL_TOKEN_HEADER='${url_token_header}'
 INSTALLER_ZIP_PATH='${installer_zip_path}'
 TOKEN_SOURCE='${token_source}'
 TOKEN_FILE='${token_file_path}'
@@ -53,11 +59,6 @@ EMBEDDED_TOKEN_B64=""
 EMBEDDED_TOKEN_B64='${token_b64}'
 %{ endif ~}
 
-# Environment settings for the installer (for example trace or log output switches).
-%{ for l in env_lines ~}
-${l}
-%{ endfor ~}
-
 # Fixed locations used by the Zero Networks software on this host.
 CONNECTOR_LOG=/var/zeronetworks/logs/zn-segment-connector.log
 INSTALLER_LOG=/var/zeronetworks/logs/installer.log
@@ -67,9 +68,9 @@ INSTALLER_NAME=segment-connector-linux-installer
 SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 [ -n "$SCRIPT_DIR" ] || SCRIPT_DIR="$PWD"
 
-# Python interpreter for small helper scripts (used for JSON and the connection check).
-# It may be python3 or an older python 2.7. Empty when neither exists.
-PY="$(command -v python3 || command -v python || true)"
+# Python 3 interpreter for small helper scripts (used for JSON and the connection check).
+# Python 3.4 or later is needed (the helpers run with -I). Empty when python3 does not exist.
+PY="$(command -v python3 || true)"
 
 # Values that change while the script runs.
 RESULT_STATE="failed"
@@ -125,62 +126,9 @@ trap cleanup EXIT
 # Turn Ctrl-C and kill into a normal exit, so the cleanup above still runs.
 trap 'exit 130' INT TERM
 
-# Downloads a URL to a file. $1 = URL, $2 = destination file.
-# $3 = "auth" sends the install token in the header named by URL_TOKEN_HEADER. This only
-# happens when URL_TOKEN_HEADER and TOKEN are both set. Redirects are not followed in that
-# mode, so the header (and token) cannot be forwarded to another host. The token is never
-# passed in a command line (argv): curl and wget read it from a config file or stdin, and
-# python reads it from its environment.
+# Downloads a URL to a file. $1 = URL, $2 = destination file. Redirects are followed.
 download() {
-  local url="$1" dest="$2" mode="$${3:-}" hdr_value="" cfg="" code=""
-  if [ "$mode" = "auth" ] && [ -n "$URL_TOKEN_HEADER" ] && [ -n "$TOKEN" ]; then
-    if command -v curl >/dev/null 2>&1; then
-      # Escape backslash and double quote for the quoted value in the curl config line.
-      hdr_value="$(printf '%s' "$TOKEN" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
-      # Without -L, curl does not follow redirects, and -f alone does not fail on a 3xx,
-      # so the HTTP status is checked here: only 200 counts as a download.
-      code="$(printf 'header = "%s: %s"\n' "$URL_TOKEN_HEADER" "$hdr_value" \
-        | curl -fsS --retry 3 -K - -o "$dest" -w '%%{http_code}' "$url")" || return 1
-      if [ "$code" != "200" ]; then
-        rm -f -- "$dest"
-        return 1
-      fi
-    elif command -v wget >/dev/null 2>&1; then
-      cfg="$(mktemp "$STAGING_DIR/wget-header.XXXXXX")"
-      printf 'header = %s: %s\n' "$URL_TOKEN_HEADER" "$TOKEN" >"$cfg"
-      WGETRC="$cfg" wget -q --max-redirect=0 -O "$dest" "$url"
-      local rc=$?
-      rm -f -- "$cfg"
-      return "$rc"
-    elif [ -n "$PY" ]; then
-      ZN_DL_HEADER_VALUE="$TOKEN" "$PY" -I - "$url" "$dest" "$URL_TOKEN_HEADER" <<'PYEOF'
-import os, sys
-try:
-    from urllib.request import HTTPRedirectHandler, Request, build_opener
-except ImportError:
-    from urllib2 import HTTPRedirectHandler, Request, build_opener
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise RuntimeError("the server redirected the installer download; redirects are not followed")
-
-url, dest, name = sys.argv[1], sys.argv[2], sys.argv[3]
-req = Request(url, headers={name: os.environ.get("ZN_DL_HEADER_VALUE", "")})
-resp = build_opener(NoRedirect).open(req)
-with open(dest, "wb") as out:
-    while True:
-        chunk = resp.read(65536)
-        if not chunk:
-            break
-        out.write(chunk)
-PYEOF
-    else
-      log "ERROR: none of curl, wget or python is available to download the installer."
-      return 1
-    fi
-    return
-  fi
-
+  local url="$1" dest="$2"
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --retry 3 -o "$dest" "$url"
   elif command -v wget >/dev/null 2>&1; then
@@ -188,10 +136,7 @@ PYEOF
   elif [ -n "$PY" ]; then
     "$PY" -I - "$url" "$dest" <<'PYEOF'
 import sys
-try:
-    from urllib.request import urlretrieve
-except ImportError:
-    from urllib import urlretrieve
+from urllib.request import urlretrieve
 urlretrieve(sys.argv[1], sys.argv[2])
 PYEOF
   else
@@ -209,10 +154,7 @@ get_installer_zip() {
   elif [ -n "$INSTALLER_URL" ]; then
     ZIP_FILE="$STAGING_DIR/installer.zip"
     log "Downloading the installer package."
-    if ! download "$INSTALLER_URL" "$ZIP_FILE" auth; then
-      if [ -n "$URL_TOKEN_HEADER" ]; then
-        fail "Could not download the installer package from installer_url. Redirects are not followed when installer_url_token_header is set; check the URL and that the server accepts the token in the $URL_TOKEN_HEADER header."
-      fi
+    if ! download "$INSTALLER_URL" "$ZIP_FILE"; then
       fail "Could not download the installer package from installer_url."
     fi
     ZIP_DOWNLOADED="true"
@@ -266,6 +208,10 @@ token_from_key_vault() {
   fi
   if [ -z "$PY" ]; then
     log "ERROR: python is needed to read the Key Vault response."
+    return 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    log "ERROR: token_source azure_key_vault needs curl on the host."
     return 1
   fi
 
@@ -790,7 +736,7 @@ if [ "$ACTION" = "install" ]; then
 fi
 
 # Step: read the token once, before the installer package is fetched. The token is needed
-# for the download (when installer_url_token_header is set) and for the installer itself.
+# for the installer itself.
 # A file-source token is deleted when it is read.
 read_token
 

@@ -48,8 +48,8 @@ locals {
   q_uninstall_args = [for arg in local.uninstall_args : "'${replace(arg, "'", "'\\''")}'"]
   asset_name_q     = replace(var.asset_name, "'", "'\\''")
 
-  # The token is only put into the script when token_source is "embedded".
-  # The uninstall script never gets the token.
+  # The token is only put into the scripts when token_source is "embedded".
+  # Both the install and the uninstall script carry it, because the uninstall needs it too.
   token_b64 = var.token_source == "embedded" ? base64encode(var.token) : ""
 
   # Values the script template needs. Booleans are turned into the text "true" or "false".
@@ -58,7 +58,6 @@ locals {
     staging_dir        = var.staging_dir
     identity_file      = var.identity_file
     installer_url      = var.installer_url
-    url_token_header   = var.installer_url_token_header
     installer_zip_path = var.installer_zip_path
     token_source       = var.token_source
     token_file_path    = var.token_file_path
@@ -83,8 +82,8 @@ locals {
     merge(local.common_vars, { action = "install", token_b64 = local.token_b64 })
   )
 
-  # The full uninstall script. It never holds the token.
+  # The full uninstall script. It holds the token only when token_source is "embedded".
   uninstall_script = templatefile("${path.module}/templates/segment-connector.sh.tftpl",
-    merge(local.common_vars, { action = "uninstall", token_b64 = "", enroll_mode = "none", asset_name_q = "" })
+    merge(local.common_vars, { action = "uninstall", token_b64 = local.token_b64, enroll_mode = "none", asset_name_q = "" })
   )
 }
