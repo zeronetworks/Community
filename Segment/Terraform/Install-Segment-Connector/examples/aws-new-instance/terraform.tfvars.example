@@ -1,0 +1,37 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# Do not put the token here. Set it with: export TF_VAR_token='<token>'
+
+region        = "us-east-1"
+instance_name = "connector-test-01"
+instance_type = "t3.micro"
+subnet_id     = null
+
+# A new S3 bucket name. It must be unique in AWS.
+bucket_name = "my-segment-connector-test-20261104"
+
+# Set EXACTLY ONE of the two options below. Uncomment the one you use and leave the other commented out.
+# Setting both, or neither, fails at plan.
+
+# Option A: upload the zip you downloaded from the portal. Put it in the project's installer/ folder.
+# Terraform uploads the zip to the S3 bucket.
+# installer_zip_local_path = "../../installer/segment-connector-linux-installer-X.Y.Z.W.zip"
+
+# Option B: the instance downloads the zip from your own https:// link. Nothing is uploaded.
+# installer_url = "https://your-server.example.com/segment-connector-linux-installer-X.Y.Z.W.zip"
+
+# Enrollment. A new instance is not in the portal yet.
+# use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
+allow_create  = true
+use_fqdn      = false
+asset_name    = "connector-test-01"
+use_static_ip = false
+
+# Other options.
+run_as            = "zn-user"
+reinstall_trigger = ""
+
+# Install options.
+# action = "install"         # "install" (default), or "uninstall" to remove the connector. See README.md.
+# force = false              # Pass -force to the installer. Used to replace an existing asset ID, and on uninstall.
+# trace = false              # Turn on installer trace logging.
+# download_timeout = ""      # How long the download may take, for example "600" (seconds) or "10m". Empty uses the default.

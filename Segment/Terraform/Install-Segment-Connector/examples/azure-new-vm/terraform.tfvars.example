@@ -1,0 +1,43 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# Do not put the token here. Set it with: export TF_VAR_token='<token>'
+
+# The resource group and region to create.
+resource_group_name = "rg-segment-connector-test"
+location            = "eastus"
+
+# The test VM. Use your own SSH public key file.
+vm_name             = "connector-test-01"
+vm_size             = "Standard_B1s"
+admin_username      = "azureuser"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+
+# A new storage account name. It must be unique in Azure, 3 to 24 lowercase letters and digits.
+storage_account_name   = "stzsegtest20261104"
+storage_container_name = "segment-connector"
+
+# Set EXACTLY ONE of the two options below. Uncomment the one you use and leave the other commented out.
+# Setting both, or neither, fails at plan.
+
+# Option A: upload the zip you downloaded from the portal. Put it in the project's installer/ folder.
+# Terraform uploads the zip to the storage container.
+# installer_zip_local_path = "../../installer/segment-connector-linux-installer-X.Y.Z.W.zip"
+
+# Option B: the VM downloads the zip from your own https:// link. Nothing is uploaded.
+# installer_url = "https://your-server.example.com/segment-connector-linux-installer-X.Y.Z.W.zip"
+
+# Enrollment. A new VM is not in the portal yet.
+# use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
+allow_create  = true
+use_fqdn      = false
+asset_name    = "connector-test-01"
+use_static_ip = false
+
+# Other options.
+run_as            = "zn-user"
+reinstall_trigger = ""
+
+# Install options.
+# action = "install"         # "install" (default), or "uninstall" to remove the connector. See README.md.
+# force = false              # Pass -force to the installer. Used to replace an existing asset ID, and on uninstall.
+# trace = false              # Turn on installer trace logging.
+# download_timeout = ""      # How long the download may take, for example "600" (seconds) or "10m". Empty uses the default.

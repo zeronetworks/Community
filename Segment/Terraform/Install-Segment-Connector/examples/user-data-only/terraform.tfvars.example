@@ -1,0 +1,26 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# Do not put the token here. Set it with: export TF_VAR_token='<token>'
+# WARNING: the token ends up in the instance's user data. See README.md.
+
+region        = "us-east-1"
+instance_name = "connector-userdata-test"
+instance_type = "t3.micro"
+
+# A link the instance can download the zip from, without a login. Pre-signed URL, https only.
+installer_url = "https://example-bucket.s3.amazonaws.com/segment-connector-linux-installer-X.Y.Z.W.zip?X-Amz-Expires=3600&..."
+
+# Enrollment. A new instance is not in the portal yet.
+# use_fqdn = true uses the VM's FQDN (needs a domain). use_static_ip = true uses the VM's hostname. asset_name, when set, overrides the name.
+allow_create  = true
+use_fqdn      = false
+asset_name    = "connector-userdata-test"
+use_static_ip = false
+
+run_as = "zn-user"
+
+# Install options.
+# action = "install"         # "install" (default), or "uninstall" to remove the connector. See README.md.
+# force = false              # Pass -force to the installer. Used to replace an existing asset ID, and on uninstall.
+# trace = false              # Turn on installer trace logging.
+# download_timeout = ""      # How long the download may take, for example "600" (seconds) or "10m". Empty uses the default.
+# reinstall = false          # Run the installer again even when the connector is already installed.
