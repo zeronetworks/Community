@@ -132,7 +132,7 @@ Run `what-if` first (`az deployment group what-if` / `New-AzResourceGroupDeploym
 
 ## After the deployment
 
-- Confirm the connector shows as **Connected** in its cluster in the Zero Networks portal.
+- Confirm the connector shows as **Connected** in its cluster in the Zero Networks portal. The deployment does not fail when the connector service is not running at the end of the install. The extension output then carries a warning, so check it if the connector is not **Connected**.
 - Add any other storage account as a **log source** in the same tenant settings page.
 - On the VM, the service is `ZeroAzureConnector`, its data is under `%ProgramData%\ZeroNetworks\AzureConnector`, and it logs to `zn-azure-connector.log`. The extension downloads and extracts the package to `%ProgramData%\ZeroNetworks\AzureConnectorSetup`. Extension output is under `C:\WindowsAzure\Logs\Plugins\Microsoft.Compute.CustomScriptExtension`.
 
