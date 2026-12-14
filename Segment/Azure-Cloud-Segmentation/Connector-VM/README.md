@@ -19,8 +19,9 @@ Deploy into the resource group that will hold the VM. Create the resource group 
 The installation needs two values from the Zero Networks portal. **Both are temporary**, so get them right before you deploy:
 
 1. Navigate to **Settings ⇒ Entity repositories ⇒ Cloud environments** and open the tenant.
-2. In the **Clusters** section, open the cluster and generate an **installation token** (Admin user only. API keys cannot generate it).
-3. Copy the **download link** of the package instead of downloading it. The link is also available from the API (`GET /api/v1/download/azure-connector/installer`, `.url`).
+2. In **Log sources**, add at least one log storage account to the cluster. Until the cluster has a log source, the connector stops and its service restarts it repeatedly.
+3. In the **Clusters** section, open the cluster and generate an **installation token** (Admin user only. API keys cannot generate it).
+4. Copy the **download link** of the package instead of downloading it. The link is valid for only a few minutes, so copy it last, right before you deploy. The link is also available from the API (`GET /api/v1/download/azure-connector/installer`, `.url`).
 
 Pass them as `installationToken` and `packageDownloadUrl`. Both are `securestring` parameters and reach the VM only through the extension's `protectedSettings`. If the deployment fails or you redeploy later, generate a new token and link.
 
@@ -35,6 +36,7 @@ To create the VM without installing the connector, leave both empty. You can the
   - your environment's two Azure Connector domains (Zero Networks portal, **Settings ⇒ System ⇒ Domains**),
   - the log storage accounts.
   The connector does not support a proxy.
+- Network access from the VM to the blob service of each log storage account. If a storage account restricts public network access, reach it through a private endpoint for its `blob` sub-resource, with private DNS that the VM resolves, or allow the VM in the storage account's firewall with a virtual network rule for the VM subnet or an IP rule for the VM's public outbound IP address (for a new NAT gateway, the `natGatewayPublicIp` output). IP rules have no effect on requests from the same Azure region as the storage account, so for a VM in that region use a virtual network rule or a private endpoint.
 - When you use an **existing subnet**, it must already have an outbound path (NAT gateway, firewall route, or default outbound access), in the same region as the VM. The template does not change an existing subnet.
 - When you use an **existing NAT gateway**, it must be in the same region as the VM, and you need permission to join it (`Microsoft.Network/natGateways/join/action`, included in **Network Contributor**).
 
@@ -130,8 +132,8 @@ Run `what-if` first (`az deployment group what-if` / `New-AzResourceGroupDeploym
 
 ## After the deployment
 
-- Confirm the connector shows as **Connected** in its cluster in the Zero Networks portal.
-- Add each storage account as a **log source** in the same tenant settings page.
+- Confirm the connector shows as **Connected** in its cluster in the Zero Networks portal. The deployment does not fail when the connector service is not running at the end of the install. The extension output then carries a warning, so check it if the connector is not **Connected**.
+- Add any other storage account as a **log source** in the same tenant settings page.
 - On the VM, the service is `ZeroAzureConnector`, its data is under `%ProgramData%\ZeroNetworks\AzureConnector`, and it logs to `zn-azure-connector.log`. The extension downloads and extracts the package to `%ProgramData%\ZeroNetworks\AzureConnectorSetup`. Extension output is under `C:\WindowsAzure\Logs\Plugins\Microsoft.Compute.CustomScriptExtension`.
 
 ## Limitations

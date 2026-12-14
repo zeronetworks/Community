@@ -256,7 +256,7 @@
       "Write-Output ('Running ' + $installer.FullName)",
       "& $installer.FullName -Token $token",
       "if ($LASTEXITCODE) { throw ('install.ps1 exited with code ' + $LASTEXITCODE) }",
-      "(Get-Service -Name 'ZeroAzureConnector').WaitForStatus('Running', [TimeSpan]::FromMinutes(2))",
+      "try { (Get-Service -Name 'ZeroAzureConnector').WaitForStatus('Running', [TimeSpan]::FromMinutes(2)) } catch { Write-Warning 'The ZeroAzureConnector service is not running yet. If its cluster has no log source, the connector stops and restarts until one is added. See zn-azure-connector.log on the VM.' }",
       "Write-Output ('ZeroAzureConnector service status: ' + (Get-Service -Name 'ZeroAzureConnector').Status)"
     ],
     "installScriptBody": "[join(variables('installScriptLines'), variables('nl'))]",
