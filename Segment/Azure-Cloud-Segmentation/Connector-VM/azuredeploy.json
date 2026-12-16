@@ -226,9 +226,17 @@
       "metadata": {
         "description": "Tags applied to every resource the template creates, for example {\"owner\": \"secops\"}."
       }
+    },
+    "enableUsageAttribution": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Adds an empty deployment named pid-<GUID> so that Microsoft can associate the deployed Azure resources with Zero Networks (Azure customer usage attribution). It creates no resources and sends no data to Zero Networks. Set to false to opt out."
+      }
     }
   },
   "variables": {
+    "usageAttributionId": "fe447be7-76a4-481c-816f-feb808cb05ec",
     "createVnet": "[empty(parameters('existingSubnetId'))]",
     "createNatGateway": "[and(variables('createVnet'), equals(parameters('outboundAccess'), 'NewNatGateway'))]",
     "subnetId": "[if(variables('createVnet'), resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('newVnetName'), parameters('newSubnetName')), parameters('existingSubnetId'))]",
@@ -264,6 +272,21 @@
     "zones": "[if(empty(parameters('availabilityZone')), createArray(), createArray(parameters('availabilityZone')))]"
   },
   "resources": [
+    {
+      "comments": "Azure customer usage attribution: an empty deployment whose name carries the Zero Networks tracking ID. Turn it off with enableUsageAttribution.",
+      "condition": "[parameters('enableUsageAttribution')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('pid-{0}', variables('usageAttributionId'))]",
+      "properties": {
+        "mode": "Incremental",
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "resources": []
+        }
+      }
+    },
     {
       "condition": "[variables('createNatGateway')]",
       "type": "Microsoft.Network/publicIPAddresses",

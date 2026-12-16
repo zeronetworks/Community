@@ -22,3 +22,7 @@ ARM templates that automate the Azure side of the Zero Networks **Azure Connecto
 - Azure permissions listed in each folder's README.
 
 These templates are examples to adapt to your environment. Review them and test them outside production first.
+
+## Usage attribution
+
+The Connector-VM template uses Azure customer usage attribution. When you deploy this template, Microsoft can identify the installation of Zero Networks software with the deployed Azure resources. Microsoft can correlate these resources used to support the software. Microsoft collects this information to provide the best experiences with their products and to operate their business. The data is collected and governed by Microsoft's privacy policies, located at https://www.microsoft.com/trustcenter. The template sends no data to Zero Networks, and Microsoft does not share the usage data with partners ([Microsoft FAQ](https://learn.microsoft.com/partner-center/marketplace-offers/azure-partner-customer-usage-attribution#does-microsoft-share-customer-usage-attribution-data-with-partners)). To opt out, set the template's `enableUsageAttribution` parameter to `false`, refer to [Connector-VM](Connector-VM/README.md#usage-attribution).
