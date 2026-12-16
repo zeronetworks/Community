@@ -80,6 +80,7 @@ To create the VM without installing the connector, leave both empty. You can the
 | `installationToken` | empty | Installation token (`securestring`) |
 | `packageDownloadUrl` | empty | Package download link (`securestring`) |
 | `tags` | `{}` | Tags for every resource the template creates, for example `{"owner": "secops"}` |
+| `enableUsageAttribution` | `true` | Azure customer usage attribution, see [Usage attribution](#usage-attribution). Set to `false` to opt out |
 
 ### Outbound access
 
@@ -135,6 +136,12 @@ Run `what-if` first (`az deployment group what-if` / `New-AzResourceGroupDeploym
 - Confirm the connector shows as **Connected** in its cluster in the Zero Networks portal. The deployment does not fail when the connector service is not running at the end of the install. The extension output then carries a warning, so check it if the connector is not **Connected**.
 - Add any other storage account as a **log source** in the same tenant settings page.
 - On the VM, the service is `ZeroAzureConnector`, its data is under `%ProgramData%\ZeroNetworks\AzureConnector`, and it logs to `zn-azure-connector.log`. The extension downloads and extracts the package to `%ProgramData%\ZeroNetworks\AzureConnectorSetup`. Extension output is under `C:\WindowsAzure\Logs\Plugins\Microsoft.Compute.CustomScriptExtension`.
+
+## Usage attribution
+
+When you deploy this template, Microsoft can identify the installation of Zero Networks software with the deployed Azure resources. Microsoft can correlate these resources used to support the software. Microsoft collects this information to provide the best experiences with their products and to operate their business. The data is collected and governed by Microsoft's privacy policies, located at https://www.microsoft.com/trustcenter.
+
+The template does this through Azure customer usage attribution: an empty deployment named `pid-fe447be7-76a4-481c-816f-feb808cb05ec` that creates no resources. It sends no data to Zero Networks, and Microsoft does not share the usage data with partners ([Microsoft FAQ](https://learn.microsoft.com/partner-center/marketplace-offers/azure-partner-customer-usage-attribution#does-microsoft-share-customer-usage-attribution-data-with-partners)). To opt out, set `enableUsageAttribution` to `false`, in the portal form or on the command line (`enableUsageAttribution=false` with the Azure CLI, `-enableUsageAttribution $false` with PowerShell). For details, refer to [Azure customer usage attribution](https://learn.microsoft.com/partner-center/marketplace-offers/azure-partner-customer-usage-attribution).
 
 ## Limitations
 
