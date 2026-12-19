@@ -1,0 +1,15 @@
+.env
+*.env
+.venv/
+__pycache__/
+.pytest_cache/
+.vscode/
+.DS_Store
+*.pyc
+data/
+resources/
+
+# analysis output (contains your environment's host and rule data)
+output/
+
+
