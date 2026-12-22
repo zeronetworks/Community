@@ -49,6 +49,25 @@ BeforeAll {
         return $req.CreateSelfSigned($nb, $nb.AddMonths($Months))
     }
 
+    function script:New-IssuedCert {
+        # An end-entity certificate issued by a separate CA, like an enterprise PKI would issue.
+        param([string[]]$Eku = @('1.3.6.1.5.5.7.3.2'))
+        $caKey = [System.Security.Cryptography.RSA]::Create(3072)
+        $caReq = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Contoso Issuing CA', $caKey, 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $caReq.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $false, 0, $true))
+        $caReq.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new('KeyCertSign, CrlSign', $true))
+        $ca = $caReq.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-30), [DateTimeOffset]::UtcNow.AddYears(5))
+        $leafKey = [System.Security.Cryptography.RSA]::Create(2048)
+        $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=zn-mfa.contoso.com', $leafKey, 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $req.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false, $false, 0, $true))
+        $req.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new('DigitalSignature, KeyEncipherment', $true))
+        $oids = [System.Security.Cryptography.OidCollection]::new()
+        foreach ($o in $Eku) { [void]$oids.Add([System.Security.Cryptography.Oid]::new($o)) }
+        $req.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids, $false))
+        $serial = [byte[]]::new(16); [System.Security.Cryptography.RandomNumberGenerator]::Fill($serial)
+        return $req.Create($ca, [DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddMonths(12), $serial)
+    }
+
     function script:New-KeyCredential {
         param([string]$Name = 'CN=NPS Extension', [switch]$NoKeyBytes)
         $c = New-TestCert -Subject "CN=$([guid]::NewGuid())"
@@ -489,7 +508,7 @@ Describe 'getSecretMicrosoftAuth.ps1' {
         }
     }
 
-    Context 'Public certificate mode (preview)' {
+    Context 'Bring-your-own certificate mode (preview)' {
         BeforeEach {
             $script:PubParams = @{ TenantId = $global:ZnTenant; BackupDirectory = $script:OutDir; Confirm = $false }
             $script:WriteCert = {
@@ -523,7 +542,6 @@ Describe 'getSecretMicrosoftAuth.ps1' {
             $sha = [Convert]::ToHexString($cert.GetCertHash('SHA256'))
             $withColons = ($sha.ToLower() -split '(..)' | Where-Object { $_ }) -join ':'
             (Invoke-Target ($script:PubParams + @{ PublicCertificatePath = $path; ExpectedThumbprintSHA256 = $withColons })).ThumbprintSHA256 | Should -Be $sha
-            Should -Invoke Write-Warning -Times 0 -ParameterFilter { $Message -like '*ExpectedThumbprintSHA256*' }
         }
 
         It 'rejects a certificate whose SHA-256 thumbprint does not match' {
@@ -532,10 +550,23 @@ Describe 'getSecretMicrosoftAuth.ps1' {
             Should -Invoke Connect-MgGraph -Times 0
         }
 
-        It 'warns when no expected thumbprint is given' {
-            $path = & $script:WriteCert (New-TestCert)
+        It 'accepts a client-auth certificate issued by a customer CA, without warnings' {
+            $cert = New-IssuedCert
+            $path = & $script:WriteCert $cert
+            $result = Invoke-Target ($script:PubParams + @{ PublicCertificatePath = $path })
+            $result.Thumbprint | Should -Be $cert.Thumbprint
+            ($global:ZnFake.KeyCredentials | Where-Object keyId -eq $result.KeyId).key | Should -Be ([Convert]::ToBase64String($cert.RawData))
+            Should -Invoke Write-Warning -Times 0
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like 'Next: export this certificate*PFX*' }
+        }
+
+        It 'warns when the certificate looks issued for another purpose (<Name>)' -ForEach @(
+            @{ Name = 'server auth only'; Eku = @('1.3.6.1.5.5.7.3.1') }
+            @{ Name = 'server and client auth'; Eku = @('1.3.6.1.5.5.7.3.1', '1.3.6.1.5.5.7.3.2') }) {
+            $path = & $script:WriteCert (New-IssuedCert -Eku $Eku)
             Invoke-Target ($script:PubParams + @{ PublicCertificatePath = $path })
-            Should -Invoke Write-Warning -ParameterFilter { $Message -like '*ExpectedThumbprintSHA256*' }
+            Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*issued for another purpose*' }
+            $global:ZnFake.Patches | Should -Be 1
         }
 
         It 'rejects a PFX' {
