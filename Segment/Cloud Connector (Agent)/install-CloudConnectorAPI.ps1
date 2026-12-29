@@ -29,7 +29,9 @@ Specifies the environment or identity source for the Cloud Connector.
 
 Valid values:
 AD, WORKGROUP, AZURE, AZURE_AD, AWS, GCP, IBM, ORACLE, VMWARE,
-ALIBABA, OVH, LUMEN, DOMAIN-JOINED-MANUALLY-SYNC
+ALIBABA, OVH, LUMEN, AUTO
+
+AUTO lets the installer detect the source on the machine.
 
 Default: AD
 
@@ -38,6 +40,9 @@ Optional switch parameter. When specified, the installer is executed with the
 -domain-joined-manually-sync flag. If omitted, the flag is not passed.
 
 .NOTES
+The script exits with code 1 when the install fails, and also prints its log messages, so
+tools such as Azure Run Command can report the result.
+
 Logs are written to:
 %TEMP%\CloudConnector.log
 
@@ -45,7 +50,7 @@ Cloud Connector setup logs (if present):
 %LOCALAPPDATA%\ZeroNetworks\logs\setup.log
 #>
 
-#update 4.0
+#update 4.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $False)]
@@ -67,7 +72,8 @@ param(
         "VMWARE",
         "ALIBABA",
         "OVH",
-        "LUMEN"
+        "LUMEN",
+        "AUTO"
     )]
     [Parameter(Mandatory = $False)]
     [String]$CloudConnectorSource = "AD",
@@ -104,6 +110,9 @@ $payloadObj = $json | ConvertFrom-Json
 # Extract the 'aud' field
 $audience = $payloadObj.aud
 
+# Windows Server 2016 does not enable TLS 1.2 by default for web requests
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
 #Check Powershell version
 $pwshVersion = $PSVersionTable.PSVersion
 
@@ -123,19 +132,25 @@ function Write-Log {
         [string]$Level = "INFO"
     )
     $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    Add-Content -Path $logFile -Value "[$timestamp] [$Level] $Message"
+    $entry = "[$timestamp] [$Level] $Message"
+    Add-Content -Path $logFile -Value $entry
+    Write-Host $entry
 }
 Write-Log -Message "Script execution started."
 
 if ($CloudConnectorToken -eq "<INSERT_CC_TOKEN>") {
     Write-Log -Message "Cloud Connector Token is required for installation but not provided." -Level "ERROR"
-    exit
+    exit 1
 }
 
 # Define installer arguments
 switch ($CloudConnectorFunction) {
     "install" {
-        $installerArgs = "-install -token $CloudConnectorToken -source $CloudConnectorSource"
+        $installerArgs = "-install -token $CloudConnectorToken"
+
+        if ($CloudConnectorSource -ne "AUTO") {
+            $installerArgs += " -source $CloudConnectorSource"
+        }
 
         if ($DomainJoinedManuallySync.IsPresent) {
             $installerArgs += " -domain-joined-manually-sync"
@@ -155,21 +170,26 @@ $znHeaders = @{
 
 # API request for download URL
 $installerUri = "https://$audience/installer"
-if ($useBasicParsing) {
-    $response = Invoke-WebRequest -Uri $installerUri -Method GET -Headers $znHeaders -UseBasicParsing -ErrorAction Stop
-} else {
-    $response = Invoke-WebRequest -Uri $installerUri -Method GET -Headers $znHeaders -ErrorAction Stop
+try {
+    if ($useBasicParsing) {
+        $response = Invoke-WebRequest -Uri $installerUri -Method GET -Headers $znHeaders -UseBasicParsing -ErrorAction Stop
+    } else {
+        $response = Invoke-WebRequest -Uri $installerUri -Method GET -Headers $znHeaders -ErrorAction Stop
+    }
+} catch {
+    Write-Log -Message "Failed to retrieve the download URL: $_" -Level "ERROR"
+    exit 1
 }
 if ($response.StatusCode -ne 200) {
     Write-Log -Message "Failed to retrieve the download URL. HTTP Status Code: $($response.StatusCode)" -Level "ERROR"
-    exit
+    exit 1
 }
 
 # Parse the response
 [string]$downloadUrl = ($response.Content | ConvertFrom-Json).url
 if (-not $downloadUrl) {
     Write-Log -Message "Download URL is missing in the API response." -Level "ERROR"
-    exit
+    exit 1
 }
 
 # Download the installer
@@ -180,7 +200,7 @@ try {
     Write-Log -Message "Installer downloaded successfully."
 } catch {
     Write-Log -Message "Failed to download the installer: $_" -Level "ERROR"
-    exit
+    exit 1
 }
 
 # Extract the zip file
@@ -190,23 +210,28 @@ try {
     Write-Log -Message "Installer extracted successfully."
 } catch {
     Write-Log -Message "Failed to extract the installer: $_" -Level "ERROR"
-    exit
+    exit 1
 }
 
 # Locate the installer executable
 $installerFile = Get-ChildItem -Path "$installerFolderPath" -Filter "ZnCloudConnectorSetup-x64.exe" -Recurse -ErrorAction Stop
 if (-not $installerFile) {
     Write-Log -Message "Installer executable not found in the extracted files." -Level "ERROR"
-    exit
+    exit 1
 }
 
 # Run the installer
 try {
-    Start-Process -FilePath $installerFile.FullName -NoNewWindow -Wait -ArgumentList $installerArgs
-    Write-Log -Message "Installer executed successfully."
+    $installerProcess = Start-Process -FilePath $installerFile.FullName -NoNewWindow -Wait -PassThru -ArgumentList $installerArgs
+    $installerExitCode = $installerProcess.ExitCode
+    if ($installerExitCode -eq 0) {
+        Write-Log -Message "Installer executed successfully."
+    } else {
+        Write-Log -Message "Installer failed with exit code $installerExitCode." -Level "ERROR"
+    }
 } catch {
     Write-Log -Message "Failed to execute the installer: $_" -Level "ERROR"
-    exit
+    exit 1
 }
 
 #Tail setup log
@@ -244,6 +269,11 @@ if ($CloudConnectorFunction -eq "uninstall") {
             Write-Log -Message "Failed to remove Cloud Connector system files: $_" -Level "WARNING"
         }
     }
+}
+
+if ($CloudConnectorFunction -eq "install" -and $installerExitCode -ne 0) {
+    Write-Log -Message "Cloud Connector install failed." -Level "ERROR"
+    exit 1
 }
 
 Write-Log -Message "Script execution completed successfully."

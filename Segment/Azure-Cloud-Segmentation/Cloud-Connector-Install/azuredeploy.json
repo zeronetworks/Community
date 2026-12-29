@@ -1,0 +1,79 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Installs the Zero Networks Cloud Connector on an existing Windows VM with a managed Run Command that runs install-CloudConnectorAPI.ps1. Deploy at the resource group that holds the VM."
+  },
+  "parameters": {
+    "vmName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "metadata": {
+        "description": "Azure resource name of the existing Windows VM. The VM must be running."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region of the VM, for example eastus2. Defaults to the resource group's region, which can differ from the VM's region."
+      }
+    },
+    "installationToken": {
+      "type": "securestring",
+      "minLength": 1,
+      "metadata": {
+        "description": "Cloud Connector installation token from the Zero Networks portal. It reaches the VM only as a protected parameter."
+      }
+    },
+    "scriptUri": {
+      "type": "string",
+      "defaultValue": "https://raw.githubusercontent.com/zeronetworks/Community/master/Segment/Cloud%20Connector%20%28Agent%29/install-CloudConnectorAPI.ps1",
+      "metadata": {
+        "description": "URL of the install script. Change it only to use your own reviewed copy."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Tags for the Run Command resource."
+      }
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Compute/virtualMachines/runCommands",
+      "apiVersion": "2024-07-01",
+      "name": "[format('{0}/InstallZeroCloudConnector', parameters('vmName'))]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "source": {
+          "scriptUri": "[parameters('scriptUri')]"
+        },
+        "parameters": [
+          {
+            "name": "CloudConnectorSource",
+            "value": "AUTO"
+          }
+        ],
+        "protectedParameters": [
+          {
+            "name": "CloudConnectorToken",
+            "value": "[parameters('installationToken')]"
+          }
+        ],
+        "timeoutInSeconds": 1800,
+        "treatFailureAsDeploymentFailure": true
+      },
+      "tags": "[parameters('tags')]"
+    }
+  ],
+  "outputs": {
+    "runCommandId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Compute/virtualMachines/runCommands', parameters('vmName'), 'InstallZeroCloudConnector')]"
+    }
+  }
+}

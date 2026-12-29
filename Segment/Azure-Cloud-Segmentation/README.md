@@ -5,6 +5,7 @@ ARM templates that automate the Azure side of the Zero Networks **Azure Connecto
 | Folder | Deploys | Scope |
 |--------|---------|-------|
 | [`Connector-VM`](Connector-VM/README.md) | Windows Server VM with a managed identity and no public IP, optional new virtual network with a NAT gateway, Storage Blob Data Reader on the log storage accounts, and optional connector installation | Resource group |
+| [`Cloud-Connector-Install`](Cloud-Connector-Install/README.md) | The Cloud Connector on an existing Windows VM, through a managed Run Command. Independent of the Azure Connector and of the order below | Resource group |
 | [`Logging-Policy`](Logging-Policy/README.md) | Azure Policy assignments that route resource logs and blob logs to a log storage account, with remediation | Subscription or management group |
 
 ## Order
