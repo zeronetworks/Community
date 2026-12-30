@@ -2,6 +2,38 @@
 
 A PowerShell script that creates Zero Networks custom groups from a CSV file. Each CSV row adds one member to a target group. A member can be any entity kind: an active asset, a group of any kind (custom, Active Directory, or built-in), a user account, an IP alias, an IP address or subnet, an FQDN, or a wildcard domain. Target groups and parent groups must be custom groups. Groups can be nested through a `parentGroup` column. A member can also be given by its tenant ID in an optional `entityId` column (see [Member IDs](#member-ids-entityid)). The `-SiteGroups` mode checks the CSV against the Sites rules and writes a hierarchy map. See [SITE-GROUPS.md](SITE-GROUPS.md) for how to use it.
 
+## Table of contents
+
+- [Requirements](#requirements)
+- [Setup](#setup)
+- [Quick start](#quick-start)
+- [Examples](#examples)
+  - [Add different kinds of members](#add-different-kinds-of-members)
+  - [Nest a group under a parent](#nest-a-group-under-a-parent)
+  - [Add a member by ID](#add-a-member-by-id)
+  - [Skip members that cannot be resolved](#skip-members-that-cannot-be-resolved)
+  - [Run without prompts](#run-without-prompts)
+  - [Remove listed members](#remove-listed-members)
+  - [Empty and delete groups](#empty-and-delete-groups)
+  - [Create Site groups](#create-site-groups)
+- [CSV format](#csv-format)
+- [Supported `entityName` kinds](#supported-entityname-kinds)
+  - [Name collisions](#name-collisions)
+  - [Custom groups only](#custom-groups-only)
+  - [Built-in system groups](#built-in-system-groups)
+- [Member IDs (`entityId`)](#member-ids-entityid)
+- [Ordering and nested groups](#ordering-and-nested-groups)
+  - [Nested groups](#nested-groups)
+- [Parameters](#parameters)
+- [What a run prints](#what-a-run-prints)
+- [Resolve errors](#resolve-errors)
+- [Existing groups](#existing-groups)
+- [WARNING: destructive switches](#warning-destructive-switches)
+- [Site groups (`-SiteGroups`)](#site-groups--sitegroups)
+- [Report output](#report-output)
+- [Exit codes](#exit-codes)
+- [Troubleshooting](#troubleshooting)
+
 ## Requirements
 
 - **PowerShell 7.0 or higher**
@@ -19,6 +51,160 @@ Pass the portal URL on the command line and leave out `-ApiKey`. The script then
 The prompt only works in an interactive session. In a non-interactive session, pass `-ApiKey` or the run stops with an error.
 
 Do not commit API keys or CSV files that contain tenant-specific data.
+
+## Quick start
+
+This sample uses only subnets, so it needs no name lookups and works in any tenant.
+
+**Step 1: Save the CSV** as `quickstart.csv`:
+
+```csv
+entityName,targetGroupName,newGroupDescription,parentGroup
+10.10.0.0/24,Office-Networks,Office subnets,
+10.10.1.0/24,Office-Networks,,
+10.20.0.0/24,Server-Networks,Server subnets,
+```
+
+**Step 2: Preview.** Add `-WhatIf` to see the changes without making any. The script prompts for the API key. `-DryRun` does the same.
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\quickstart.csv -PortalUrl mycompany-admin.zeronetworks.com -WhatIf
+```
+
+**Step 3: Apply.** Replace the sample subnets and group names with your own, then run the same command without `-WhatIf`. Type `yes` when asked.
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\quickstart.csv -PortalUrl mycompany-admin.zeronetworks.com
+```
+
+**Step 4: Check the result.** With the sample file, two groups are created. `Office-Networks` has two subnets, and `Server-Networks` has one. Running the command again adds nothing.
+
+## Examples
+
+Add `-WhatIf` to any command to preview it. No changes are made.
+
+### Add different kinds of members
+
+Members can be assets, groups, subnets, and FQDNs. This file puts four kinds of member into one group. Replace `WEB-PROD-01` and `Backup Operators` with names from your tenant.
+
+**members.csv:**
+
+```csv
+entityName,targetGroupName,newGroupDescription,parentGroup
+WEB-PROD-01,Production-Web,Production web tier,
+Backup Operators,Production-Web,,
+10.20.0.0/16,Production-Web,,
+backup.example.com,Production-Web,,
+```
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\members.csv -PortalUrl mycompany-admin.zeronetworks.com
+```
+
+[groups.example.csv](groups.example.csv) is a longer format reference. Its names must be replaced with names from your tenant as well, otherwise the run stops with resolve errors.
+
+### Nest a group under a parent
+
+Set `parentGroup` on the child rows. The parent is defined by its own row, with an empty `entityName`. Here `Finance-Apps` is added to `Finance-All`.
+
+**nested.csv:**
+
+```csv
+entityName,targetGroupName,newGroupDescription,parentGroup
+10.30.0.0/24,Finance-Apps,Finance application servers,Finance-All
+,Finance-All,Finance tier (parent),
+```
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\nested.csv -PortalUrl mycompany-admin.zeronetworks.com
+```
+
+### Add a member by ID
+
+Use the `entityId` column when you know the tenant ID of the member. The ID below is a placeholder. Copy the real ID from your tenant. See [Member IDs](#member-ids-entityid).
+
+**by-id.csv:**
+
+```csv
+entityName,entityId,targetGroupName,newGroupDescription,parentGroup
+,a:x:XXXXXXXX,Web-Tier,Production web servers,
+```
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\by-id.csv -PortalUrl mycompany-admin.zeronetworks.com
+```
+
+### Skip members that cannot be resolved
+
+Use the `members.csv` file from the first example. With `-SkipResolveErrors`, rows that cannot be resolved are skipped instead of stopping the run. The skipped rows are listed at the end of the report.
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\members.csv -PortalUrl mycompany-admin.zeronetworks.com -SkipResolveErrors
+```
+
+### Run without prompts
+
+Use `-ApiKey` and `-Force` for automated runs. This skips the key prompt and the confirmation. `$env:ZN_API_KEY` is a variable you set yourself from your secret store. The script does not read it by itself.
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\quickstart.csv -PortalUrl mycompany-admin.zeronetworks.com -ApiKey $env:ZN_API_KEY -Force
+```
+
+### Remove listed members
+
+This removes only the listed member from `Office-Networks`. The group and its other members are kept.
+
+**remove-members.csv:**
+
+```csv
+entityName,targetGroupName,newGroupDescription,parentGroup
+10.10.1.0/24,Office-Networks,,
+```
+
+Preview the removal first:
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\remove-members.csv -PortalUrl mycompany-admin.zeronetworks.com -RemoveMembers -WhatIf
+```
+
+Then run the same command without `-WhatIf` and type `yes` when asked:
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\remove-members.csv -PortalUrl mycompany-admin.zeronetworks.com -RemoveMembers
+```
+
+### Empty and delete groups
+
+This retires whole groups. List each group once, with an empty `entityName`.
+
+**delete-groups.csv:**
+
+```csv
+entityName,targetGroupName,newGroupDescription,parentGroup
+,Server-Networks,,
+```
+
+> **WARNING:** This removes **ALL** members of each group in the file, then deletes the group. See [Warning: destructive switches](#warning-destructive-switches).
+
+Preview the removal first:
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\delete-groups.csv -PortalUrl mycompany-admin.zeronetworks.com -RemoveGroupsAndMembers -WhatIf
+```
+
+Then run the same command without `-WhatIf` and type `yes` when asked:
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\delete-groups.csv -PortalUrl mycompany-admin.zeronetworks.com -RemoveGroupsAndMembers
+```
+
+### Create Site groups
+
+Use the shipped `site-groups.example.csv` with `-SiteGroups`. Preview it first. See [Quick start in SITE-GROUPS.md](SITE-GROUPS.md#quick-start).
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\site-groups.example.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -WhatIf
+```
 
 ## CSV format
 
@@ -48,7 +234,7 @@ Each row is one member of `targetGroupName`. The script reads the group-level va
 - **Parent:** the first non-empty `parentGroup` for the group is used. If other rows give a different value, the script warns and keeps the first one.
 - Blank lines are skipped. A row with an empty `targetGroupName` stops the run with `CSV data row N : targetGroupName is required.`
 
-See [groups.example.csv](groups.example.csv) for a complete sample.
+See [groups.example.csv](groups.example.csv) for a format reference. It is a longer sample, and its names must be replaced with names from your tenant before you run it.
 
 ## Supported `entityName` kinds
 
@@ -261,20 +447,6 @@ In the removal modes the report uses `Removed` and `NotAMember` for members, and
 |---|---|
 | `0` | The run completed with no failures. This includes a dry run, a run that you declined at the prompt (`Aborted. No changes made.`), and a run that skipped rows with `-SkipResolveErrors`. |
 | `1` | Any failure in the report, or the run stopped on an error. An error stops the run for a CSV problem, an unresolved member without `-SkipResolveErrors`, a validation failure (including a Site rule), an API error during lookup, or a non-interactive session without `-Force`. |
-
-## Examples
-
-Preview the changes for the sample CSV, without making any. The script prompts for the API key:
-
-```powershell
-.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\groups.example.csv -PortalUrl mycompany-admin.zeronetworks.com -WhatIf
-```
-
-Validate the Sites sample and write its hierarchy map, without making any changes:
-
-```powershell
-.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\site-groups.example.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -DryRun
-```
 
 ## Troubleshooting
 

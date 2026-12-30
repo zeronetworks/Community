@@ -2,6 +2,40 @@
 
 This guide covers only the `-SiteGroups` mode of `New-ZNCustomGroupsFromCsv.ps1`. For the CSV columns, setup, how members are resolved and the removal switches, see [README.md](README.md).
 
+## Table of contents
+
+- [Quick start](#quick-start)
+- [1. What Site mode does](#1-what-site-mode-does)
+- [2. Before you start](#2-before-you-start)
+- [3. Preparing the CSV](#3-preparing-the-csv)
+  - [3.1 Sample: flat sites](#31-sample-flat-sites)
+  - [3.2 Sample: regional grouping (2 levels)](#32-sample-regional-grouping-2-levels)
+  - [3.3 Sample: environment, region and location (3 levels)](#33-sample-environment-region-and-location-3-levels)
+  - [3.4 Sample: segment-based sites with a single host](#34-sample-segment-based-sites-with-a-single-host)
+- [4. Rules enforced](#4-rules-enforced)
+- [5. Step-by-step workflow](#5-step-by-step-workflow)
+- [6. Hierarchy map](#6-hierarchy-map)
+- [7. Common violations and fixes](#7-common-violations-and-fixes)
+- [8. Notes and limits](#8-notes-and-limits)
+
+## Quick start
+
+This sample uses the shipped [site-groups.example.csv](site-groups.example.csv). It has subnets only, so it works in any tenant.
+
+**Step 1: Preview.** Run with `-SiteGroups -WhatIf`. This makes no changes in your tenant. It writes a hierarchy map named `site-hierarchy-<yyyyMMdd-HHmmss>.md` to the current folder (see [section 6](#6-hierarchy-map)). The script prompts for the API key.
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\site-groups.example.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -WhatIf
+```
+
+**Step 2: Apply.** The addresses are samples, so replace them with your own subnets first. Then run the same command without `-WhatIf`. Type `yes` when asked.
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\site-groups.example.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups
+```
+
+The sample creates a parent group, `Site_US`, that contains `Site_NewYork` and `Site_Boston`. After the groups exist, Zero Networks must enable Sites for your tenant. See [section 5](#5-step-by-step-workflow).
+
 ## 1. What Site mode does
 
 Sites let you segment your network at the subnet level. You group subnets into named **Site groups**, for example one per office or network segment. When the Automation Engine creates rules from traffic that reaches an asset from many internal sources, it can open the asset to the matching Site group (or its parent group) instead of to Internal Subnets.
@@ -181,12 +215,12 @@ The commands below assume the CSV is `.\sites.csv`. Replace the portal host with
 1. **Dry run and read the map.**
 
    ```powershell
-   .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\sites.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -DryRun
+   .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\sites.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -WhatIf
    ```
 
    Fix any `Site rule:` line and run it again. Open the map and check that the hierarchy and subnets are what you intended. Statuses in a dry run are `Planned` or `Existing`.
 
-2. **Create the groups.** Run the same command without `-DryRun`. Type `yes` when asked. Use `-Force` only in automated runs.
+2. **Create the groups.** Run the same command without `-WhatIf`. Type `yes` when asked. Use `-Force` only in automated runs.
 
    ```powershell
    .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\sites.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups
@@ -196,12 +230,27 @@ The commands below assume the CSV is `.\sites.csv`. Replace the portal host with
 
 4. **Ask Zero Networks to enable Sites.** Contact your Zero Networks representative or open a support request. Tell them your Site groups are ready. There is no portal switch. Zero Networks enables the feature for your tenant and handles the migration of existing rules, so no action is needed from you during that step.
 
-5. **Maintain the sites.** When a new subnet appears, add a row for it to the CSV and run the same command again, first with `-DryRun`, then without. A re-run only adds members that are missing. It does not remove members. Until a new subnet is in a Site group, its traffic follows the standard behavior.
+5. **Maintain the sites.** When a new subnet appears, add a row for it to the CSV and run the same command again, first with `-WhatIf`, then without. A re-run only adds members that are missing. It does not remove members. Until a new subnet is in a Site group, its traffic follows the standard behavior.
 
-6. **Retire a site.** Use a removal mode with `-SiteGroups` and `-WhatIf` first. A CSV with one row per site to retire is enough, for example a row with an empty `entityName`. In `-RemoveGroupsAndMembers` mode, the Site check covers the group names only, because the entity columns are not resolved. In `-RemoveMembers` mode it also checks the kind of each member. Removal modes write no map. The removal rules are in [Warning: destructive switches](README.md#warning-destructive-switches).
+6. **Retire a site.** Use a removal mode with `-SiteGroups`. A CSV with one row per site to retire is enough, for example a row with an empty `entityName`. In `-RemoveGroupsAndMembers` mode, the Site check covers the group names only, because the entity columns are not resolved. In `-RemoveMembers` mode it also checks the kind of each member. Removal modes write no map. The removal rules are in [Warning: destructive switches](README.md#warning-destructive-switches).
+
+   For example, `retire-sites.csv` contains:
+
+   ```csv
+   entityName,targetGroupName,newGroupDescription,parentGroup
+   ,Site_Boston,,
+   ```
+
+   Preview the removal with `-WhatIf` first:
 
    ```powershell
    .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\retire-sites.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -RemoveGroupsAndMembers -WhatIf
+   ```
+
+   Then run the same command without `-WhatIf`. It removes **all** members of `Site_Boston` and deletes the group. Type `yes` when asked.
+
+   ```powershell
+   .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\retire-sites.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -RemoveGroupsAndMembers
    ```
 
 ## 6. Hierarchy map
