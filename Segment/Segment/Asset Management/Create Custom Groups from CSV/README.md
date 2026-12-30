@@ -6,6 +6,7 @@ A PowerShell script that creates Zero Networks custom groups from a CSV file. Ea
 
 - [Requirements](#requirements)
 - [Setup](#setup)
+  - [Provide the API key](#provide-the-api-key)
 - [Quick start](#quick-start)
 - [Examples](#examples)
   - [Add different kinds of members](#add-different-kinds-of-members)
@@ -42,15 +43,32 @@ A PowerShell script that creates Zero Networks custom groups from a CSV file. Ea
 
 ## Setup
 
-Pass the portal URL on the command line and leave out `-ApiKey`. The script then prompts for the key as a secure string. A key passed on the command line stays in your shell history.
+Pass your portal URL on the command line:
 
 ```
 -PortalUrl mycompany-admin.zeronetworks.com
 ```
 
-The prompt only works in an interactive session. In a non-interactive session, pass `-ApiKey` or the run stops with an error.
-
 Do not commit API keys or CSV files that contain tenant-specific data.
+
+### Provide the API key
+
+**Option 1: Let the script prompt you.** Leave out `-ApiKey`. The script asks for the key on every run and hides what you type. The prompt only works in an interactive session. In a non-interactive session, pass `-ApiKey` or the run stops with an error.
+
+**Option 2: Use an environment variable.** Set the key once per session, then pass the variable with `-ApiKey`. This example uses the CSV from the [Quick start](#quick-start):
+
+```powershell
+$env:ZN_API_KEY = Read-Host "API key" -MaskInput
+```
+
+```powershell
+.\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\quickstart.csv -PortalUrl mycompany-admin.zeronetworks.com -ApiKey $env:ZN_API_KEY -WhatIf
+```
+
+- The script does not read `ZN_API_KEY` by itself. You must pass it with `-ApiKey`.
+- `-MaskInput` needs PowerShell 7.1 or higher. On 7.0, use option 1.
+- The variable lasts until you close the session. To clear it sooner, run `Remove-Item Env:ZN_API_KEY`.
+- Do not type the key itself in a command. It stays in your shell history.
 
 ## Quick start
 
@@ -65,7 +83,7 @@ entityName,targetGroupName,newGroupDescription,parentGroup
 10.20.0.0/24,Server-Networks,Server subnets,
 ```
 
-**Step 2: Preview.** Add `-WhatIf` to see the changes without making any. The script prompts for the API key. `-DryRun` does the same.
+**Step 2: Preview.** Add `-WhatIf` to see the changes without making any. The script prompts for the API key, or you can [pass it with `-ApiKey`](#provide-the-api-key). `-DryRun` does the same.
 
 ```powershell
 .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\quickstart.csv -PortalUrl mycompany-admin.zeronetworks.com -WhatIf
@@ -144,7 +162,7 @@ Use the `members.csv` file from the first example. With `-SkipResolveErrors`, ro
 
 ### Run without prompts
 
-Use `-ApiKey` and `-Force` for automated runs. This skips the key prompt and the confirmation. `$env:ZN_API_KEY` is a variable you set yourself from your secret store. The script does not read it by itself.
+Use `-ApiKey` and `-Force` for automated runs. This skips the key prompt and the confirmation. `$env:ZN_API_KEY` is a variable you set yourself from your secret store. The script does not read it by itself. See [Provide the API key](#provide-the-api-key).
 
 ```powershell
 .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\quickstart.csv -PortalUrl mycompany-admin.zeronetworks.com -ApiKey $env:ZN_API_KEY -Force
