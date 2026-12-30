@@ -22,7 +22,7 @@ This guide covers only the `-SiteGroups` mode of `New-ZNCustomGroupsFromCsv.ps1`
 
 This sample uses the shipped [site-groups.example.csv](site-groups.example.csv). It has subnets only, so it works in any tenant.
 
-**Step 1: Preview.** Run with `-SiteGroups -WhatIf`. This makes no changes in your tenant. It writes a hierarchy map named `site-hierarchy-<yyyyMMdd-HHmmss>.md` to the current folder (see [section 6](#6-hierarchy-map)). The script prompts for the API key.
+**Step 1: Preview.** Run with `-SiteGroups -WhatIf`. This makes no changes in your tenant. It writes a hierarchy map named `site-hierarchy-<yyyyMMdd-HHmmss>.md` to the current folder (see [section 6](#6-hierarchy-map)). The script prompts for the API key, or you can [pass it with `-ApiKey`](README.md#provide-the-api-key).
 
 ```powershell
 .\New-ZNCustomGroupsFromCsv.ps1 -CsvPath .\site-groups.example.csv -PortalUrl mycompany-admin.zeronetworks.com -SiteGroups -WhatIf
@@ -210,7 +210,7 @@ Violations are printed as `Pre-flight validation failed; no changes were made:` 
 
 ## 5. Step-by-step workflow
 
-The commands below assume the CSV is `.\sites.csv`. Replace the portal host with your own if it is different. The API key is not on the command line, so the script asks for it.
+The commands below assume the CSV is `.\sites.csv`. Replace the portal host with your own if it is different. The API key is not on the command line, so the script asks for it. To avoid the prompt, see [Provide the API key](README.md#provide-the-api-key).
 
 1. **Dry run and read the map.**
 
